@@ -35,7 +35,7 @@ class LayoverViewModel(app: Application) : AndroidViewModel(app) {
     private val http = Http(cache)
     private val flixbus = FlixBus(http)
     /** Transitous wants a contact with every request, so there are no trains without one. */
-    private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "layover/${BuildConfig.VERSION_NAME} (+$it)") }
+    private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "Zagreb2Bucharest/${BuildConfig.VERSION_NAME} (+$it)") }
     private val planner = Planner(flixbus, Kiwi(http), Ryanair(http), trains)
     private var job: Job? = null
 

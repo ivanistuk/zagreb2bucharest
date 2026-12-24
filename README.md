@@ -1,4 +1,4 @@
-# layover
+# Zagreb2Bucharest
 
 Finds cheap one-way trips that combine a bus or train with a flight from another city,
 such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
