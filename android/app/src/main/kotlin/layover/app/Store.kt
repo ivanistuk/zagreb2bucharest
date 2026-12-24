@@ -1,0 +1,82 @@
+package layover.app
+
+import android.content.Context
+import androidx.core.content.edit
+import java.time.LocalDate
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import layover.City
+import layover.Query
+
+@Serializable
+data class Place(val id: String, val name: String, val country: String, val lat: Double, val lon: Double) {
+    fun toCity() = City(id, name, country, lat, lon)
+
+    companion object {
+        fun of(city: City) = Place(city.id, city.name, city.country, city.lat, city.lon)
+    }
+}
+
+/** What the search screen holds. Dates are ISO text, so they can be saved. */
+@Serializable
+data class Form(
+    val from: Place? = null,
+    val to: Place? = null,
+    val start: String = LocalDate.now().plusDays(14).toString(),
+    val end: String = LocalDate.now().plusDays(42).toString(),
+    val weekendOnly: Boolean = false,
+    val minNights: Int = 0,
+    val maxNights: Int = 0,
+    val maxRideHours: Float = 5f,
+    val adults: Int = 1,
+    val trains: Boolean = true,
+) {
+    val startDate: LocalDate get() = LocalDate.parse(start)
+    val endDate: LocalDate get() = LocalDate.parse(end)
+
+    /** Old searches keep their length but never start in the past. */
+    fun fromToday(today: LocalDate = LocalDate.now()): Form {
+        if (startDate >= today) return this
+        val length = endDate.toEpochDay() - startDate.toEpochDay()
+        return copy(start = today.toString(), end = maxOf(endDate, today.plusDays(length)).toString())
+    }
+
+    fun toQuery(hourValue: Float): Query? {
+        return Query(
+            origin = (from ?: return null).toCity(), destination = (to ?: return null).toCity(),
+            start = startDate, end = endDate, adults = adults, maxRideHours = maxRideHours.toDouble(),
+            minNights = minNights, maxNights = maxNights, weekendOnly = weekendOnly, trains = trains, valuePerHour = hourValue.toDouble(),
+        )
+    }
+}
+
+@Serializable
+data class Settings(
+    val wizzClub: Boolean = false,
+    val hourValue: Float = 10f,
+    val form: Form = Form(),
+    val recent: List<Form> = emptyList(),
+) {
+    fun remember(search: Form) = copy(form = search, recent = (listOf(search) + recent.filter { it != search }).take(6))
+}
+
+class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("layover", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun load(): Settings {
+        val saved = prefs.getString(KEY, null) ?: return Settings()
+        return try {
+            json.decodeFromString<Settings>(saved).let { it.copy(form = it.form.fromToday()) }
+        } catch (_: SerializationException) {
+            Settings()
+        }
+    }
+
+    fun save(settings: Settings) = prefs.edit { putString(KEY, json.encodeToString(settings)) }
+
+    private companion object {
+        const val KEY = "settings"
+    }
+}

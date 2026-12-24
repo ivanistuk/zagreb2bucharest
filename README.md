@@ -1,0 +1,108 @@
+# layover
+
+Finds cheap one-way trips that combine a bus or train with a flight from another city,
+such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
+
+There are two versions: an Android app in [android/](android/), and a command-line tool without trains.
+Neither needs a server, an account or a key.
+
+This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
+Wizz Air or Transitous.
+
+## Android app
+
+Works on Android 8 and newer. The phone asks FlixBus, Kiwi, Ryanair and Transitous directly.
+
+**Install:** build the app (see below), copy `android/app/build/outputs/apk/release/app-release.apk` to the
+phone, open it there and allow installing from that source. Install a newer build over the old one, and your settings stay.
+
+Google plans to restrict apps from unregistered developers worldwide in 2027. Installing over USB
+(`adb install`) stays possible, and there's a one-time "advanced flow" on the phone or a free account for
+up to 20 devices. See [Google's guide](https://developer.android.com/developer-verification/guides).
+
+**Wizz Discount Club** (Standard) takes €10 off non-stop Wizz Air fares from €29.99, for up to two people.
+You only get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first: the
+app reads Wizz fares from Kiwi, and Wizz decides on its own fare whether the discount applies.
+
+**Trains** have real times but no prices, so the app guesses a price from the distance and writes "about".
+Night trains may take longer than your longest ride. Trains come last in a search, because
+Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 10 train searches per
+trip search, and assumes that trains run alike on all workdays and on both weekend days.
+
+**Contact for trains:** Transitous requires each app to say how its author can be reached. The app sends the
+address after `contact=` in `android/gradle.properties` with every train search. It's set to this repository.
+If you build your own version, put your own web address there. Left empty, the app is built without trains.
+
+**Build:** needs JDK 21 and the Android SDK. For a signed release, create your own key and
+`android/keystore.properties` first.
+
+```sh
+cd android
+export JAVA_HOME=~/.jdks/temurin-21 ANDROID_HOME=~/Android/Sdk
+./gradlew :engine:test :app:testDebugUnitTest :app:assembleRelease
+LIVE=1 CONTACT=<your address> ./gradlew :engine:test --tests '*LiveTest*' --rerun   # one real search
+```
+
+Raise `versionCode` in `android/app/build.gradle.kts` for each build you install.
+
+**Back up `android/layover.jks` and `android/keystore.properties` somewhere private.** Android accepts an
+update only if it's signed with the same key. Without the key you'd have to uninstall the app first,
+which deletes its settings. Both files are ignored by Git.
+
+`engine/` holds the search and runs without Android. `app/` holds the screens.
+
+## Command line
+
+Run `uv sync` once, then:
+
+```sh
+.venv/bin/layover search Zagreb Bucharest 2027-02-01 2027-02-28
+.venv/bin/layover search Zagreb Bucharest 2027-02-01 2027-02-28 --weekend --adults 2
+.venv/bin/layover search Zagreb Bucharest 2027-02-01 2027-02-28 --nights 1-2 --max-ride 5.5
+```
+
+- `--max-ride` is the longest bus ride in hours (default 5).
+- `--nights` is how long to stay in the layover city. The stay isn't counted as travel time, and lodging isn't included in the price.
+- `--weekend` allows only trips from Friday 16:00 to Sunday (`--friday-from` changes the time).
+- `--hour-value` is what an hour is worth to you in EUR. It only affects the order.
+- `--json` prints the result for other programs.
+- `layover search --help` lists the rest.
+
+## Where the data comes from
+
+| Source | Used for | Cost |
+|---|---|---|
+| [Kiwi.com's public search server](https://www.kiwi.com/pages/mcp/) | Flights from all airlines | Free, no key |
+| Ryanair | Its own fares, sometimes a little cheaper than on Kiwi | Free |
+| FlixBus | Buses and reachable cities | Free |
+| [Transitous](https://transitous.org) | Train times, only in the app | Free, for open-source and non-commercial apps |
+| [Ignav](https://ignav.com) | Optional second opinion or backup, only with `--ignav` | 1,000 free requests, once |
+
+Kiwi refuses searches that come too quickly, so the tool uses about 10 per trip search and
+remembers answers for 6 hours. To use Ignav, put `IGNAV_API_KEY=...` in `.env` (Git ignores it).
+A search never uses more than `--max-requests` (default 30).
+
+## Know before you book
+
+- The tickets are separate. If the bus is late and you miss the flight, no one refunds you. The
+  tool leaves 45 minutes of slack plus 2 hours at the airport (`--delay-minutes`, `--airport-minutes`).
+- Prices marked `~` (airport transfers) are estimates from distance. Bags aren't included.
+- On busy routes, only the cheapest flights are compared, not every departure.
+- Flights "with a change" may be separate tickets too. Kiwi's links show what is protected.
+- None of the free sources comes with a promise. FlixBus and Ryanair are read through undocumented
+  endpoints, and Kiwi's server is meant for AI assistants. Any of them can change or stop, and this
+  is for personal, non-commercial use only.
+
+## Development
+
+`uv run pytest` runs the tests of the command-line tool. The app's tests are under Build above. Apart from
+the live test, they don't use the network.
+
+## Licence and credits
+
+The code is under the [MIT licence](LICENSE). That doesn't cover the data that the sites return.
+
+- Train times: [Transitous and its sources](https://transitous.org/sources/), including
+  [OpenStreetMap](https://www.openstreetmap.org/copyright).
+- Airports: [OurAirports](https://ourairports.com/data/) (public domain).
+- Icons: Google's Material icons (Apache License 2.0).

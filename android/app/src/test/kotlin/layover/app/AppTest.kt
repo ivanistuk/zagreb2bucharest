@@ -1,0 +1,112 @@
+package layover.app
+
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import layover.Leg
+import layover.Mode
+import layover.Segment
+import layover.Trip
+
+private fun at(day: Int, hour: Int, minute: Int = 0): ZonedDateTime = ZonedDateTime.of(2027, 2, day, hour, minute, 0, 0, ZoneId.of("Europe/Zagreb"))
+private fun hop(carrier: String, from: String, to: String, start: ZonedDateTime, end: ZonedDateTime) = Segment(carrier, "", from, to, from, to, start, end)
+private fun flight(vararg hops: Segment) = Leg(
+    Mode.FLIGHT, hops.first().from, hops.last().to, hops.first().depart, hops.last().arrive, 60.0,
+    hops.map { it.carrier }.distinct().joinToString(" + "), changes = hops.size - 1, segments = hops.toList(),
+)
+private val VIA_BERGAMO = flight(hop("Ryanair", "ZAG", "BGY", at(1, 18, 40), at(1, 19, 55)), hop("Wizz Air Malta", "BGY", "OTP", at(1, 21, 45), at(2, 0)))
+private val TO_BANEASA = flight(hop("Wizz Air", "BUD", "BBU", at(2, 18), at(2, 20)))
+
+class FormatTest {
+    @Test
+    fun `a change names the airport and warns about separate tickets`() {
+        assertEquals("via Milan Bergamo", Trip(listOf(VIA_BERGAMO), 1).route())
+        assertTrue("separate tickets" in VIA_BERGAMO.warnings().single())
+        assertEquals("direct", Trip(listOf(TO_BANEASA), 1).route())
+    }
+
+    @Test
+    fun `a change of airport is a warning too`() {
+        val leg = flight(hop("Wizz Air", "ZAG", "BGY", at(1, 8), at(1, 9)), hop("Wizz Air", "MXP", "OTP", at(1, 15), at(1, 18)))
+        assertEquals("You land at BGY but leave from MXP, a different airport.", leg.warnings().single())
+    }
+
+    @Test
+    fun `transfers say which end is the airport`() {
+        fun transfer(from: String, to: String, fare: Double) = Leg(Mode.TRANSFER, from, to, at(1, 8), at(1, 8, 31), fare).transferText()
+        assertEquals("Zagreb to ZAG airport, about 31 min, about €3", transfer("Zagreb", "ZAG", 3.0))
+        assertEquals("OTP airport to Bucharest, about 31 min, about €4", transfer("OTP", "Bucharest", 4.0))
+        assertEquals("Walk between the stop and the terminal at BUD airport, about 31 min", transfer("Budapest Airport", "BUD", 0.0))
+    }
+
+    @Test
+    fun `pauses say what the time is for`() {
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
+        val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)
+        val home = Leg(Mode.TRANSFER, "BBU", "Bucharest", at(2, 20, 30), at(2, 21), 3.0)
+        val stay = Trip(listOf(bus, move, TO_BANEASA, home), 1, "Budapest", nights = 1)
+        assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport"), (1..3).map(stay::pauseBefore))
+        val soon = move.copy(depart = bus.arrive, arrive = bus.arrive.plusMinutes(45))
+        assertNull(Trip(listOf(bus, soon, TO_BANEASA), 1, "Budapest").pauseBefore(1))
+    }
+
+    @Test
+    fun `a trip by train says that its price is a guess`() {
+        fun train(sleeper: Boolean) = Leg(Mode.TRAIN, "Zagreb", "Wien Hbf", at(1, 7), at(1, 14), 29.0, "HŽ + ÖBB", "EC 78 + RJ 1", 1, listOf(
+            Segment("HŽ", "EC 78", "", "", "Zagreb", "Graz Hbf", at(1, 7), at(1, 11), sleeper),
+            Segment("ÖBB", "RJ 1", "", "", "Graz Hbf", "Wien Hbf", at(1, 12), at(1, 14)),
+        ))
+        val trip = Trip(listOf(train(false), TO_BANEASA), 1, "Vienna")
+        assertEquals("about €89", trip.priceText(false))
+        assertEquals("Train, then Wizz Air, via Vienna", "${trip.summary()}, ${trip.route()}")
+        assertEquals("Night train, direct", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })
+        assertEquals(emptyList(), train(false).warnings())
+        assertEquals("€60", Trip(listOf(TO_BANEASA), 1).priceText(false))
+        assertEquals("hzpp.hr", siteName("https://www.hzpp.hr/en"))
+    }
+
+    @Test
+    fun `the Wizz Air link holds route, date and people`() {
+        assertEquals("https://www.wizzair.com/en-gb/booking/select-flight/BUD/BBU/2027-02-02/null/2/0/0/null", TO_BANEASA.wizzUrl(2))
+    }
+}
+
+class FormTest {
+    private val today = LocalDate.of(2027, 3, 10)
+    private val zagreb = Place("z", "Zagreb", "HR", 45.8, 16.0)
+
+    @Test
+    fun `an old search moves to today and keeps its length`() {
+        val old = Form(start = "2027-02-01", end = "2027-02-15").fromToday(today)
+        assertEquals("2027-03-10" to "2027-03-24", old.start to old.end)
+        val running = Form(start = "2027-03-01", end = "2027-03-31").fromToday(today)
+        assertEquals("2027-03-10" to "2027-04-09", running.start to running.end)
+        val ahead = Form(start = "2027-04-01", end = "2027-04-05")
+        assertEquals(ahead, ahead.fromToday(today))
+    }
+
+    @Test
+    fun `no search without both cities`() {
+        assertNull(Form(from = zagreb).toQuery(10f))
+        assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(10f)?.origin?.name)
+    }
+
+    @Test
+    fun `recent searches are unique, newest first, six at most`() {
+        val searches = (1..8).map { Form(adults = it, start = "2027-04-01", end = "2027-04-05") }
+        val settings = searches.fold(Settings()) { s, f -> s.remember(f) }.remember(searches[4])
+        assertEquals(listOf(5, 8, 7, 6, 4, 3), settings.recent.map { it.adults })
+    }
+
+    @Test
+    fun `settings survive saving, and settings from an older version still load`() {
+        val settings = Settings(wizzClub = true, hourValue = 15f, form = Form(from = zagreb, weekendOnly = true))
+        assertEquals(settings, Json.decodeFromString<Settings>(Json.encodeToString(settings)))
+        assertTrue(Json.decodeFromString<Settings>("""{"wizzClub":true}""").wizzClub)
+    }
+}

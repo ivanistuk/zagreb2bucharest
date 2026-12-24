@@ -1,0 +1,308 @@
+package layover.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import layover.City
+import layover.SourceException
+
+private enum class Picking { FROM, TO, DATES }
+
+@Composable
+fun SearchScreen(model: LayoverViewModel) {
+    val form = model.settings.form
+    val scroll = rememberScrollState()
+    var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
+
+    if (picking == Picking.FROM || picking == Picking.TO) {
+        val from = picking == Picking.FROM
+        CityScreen(if (from) "From" else "To", model::findCities, onClose = { picking = null }) { city ->
+            model.edit { if (from) copy(from = Place.of(city)) else copy(to = Place.of(city)) }
+            picking = null
+        }
+        return
+    }
+
+    Scaffold { insets ->
+        Column(
+            Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Where to?", style = MaterialTheme.typography.headlineMedium)
+
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        PlaceRow("From", form.from) { picking = Picking.FROM }
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                        PlaceRow("To", form.to) { picking = Picking.TO }
+                    }
+                    IconButton(onClick = { model.edit { copy(from = to, to = from) } }, Modifier.padding(horizontal = 8.dp)) {
+                        Icon(painterResource(R.drawable.ic_swap), contentDescription = "Swap from and to")
+                    }
+                }
+            }
+
+            Panel {
+                Field("Dates", "${form.startDate.short()} – ${form.endDate.short()}", "Leave and arrive within these days") { picking = Picking.DATES }
+                HorizontalDivider(Modifier.padding(start = 16.dp))
+                SwitchRow("Weekends only", "Friday from 16:00 to Sunday", form.weekendOnly) { model.edit { copy(weekendOnly = it) } }
+            }
+
+            Panel {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SliderHeader("Nights on the way", nightsLabel(form.minNights, form.maxNights))
+                    RangeSlider(
+                        value = form.minNights.toFloat()..form.maxNights.toFloat(),
+                        onValueChange = { r -> model.edit { copy(minNights = r.start.roundToInt(), maxNights = r.endInclusive.roundToInt()) } },
+                        valueRange = 0f..5f, steps = 4, colors = sliderColors(),
+                        modifier = Modifier.semantics { contentDescription = "Nights on the way" },
+                    )
+                    val ride = if (model.hasTrains && form.trains) "Longest bus or train ride" else "Longest bus ride"
+                    SliderHeader(ride, hoursLabel(form.maxRideHours))
+                    Slider(
+                        value = form.maxRideHours,
+                        onValueChange = { v -> model.edit { copy(maxRideHours = (v * 2).roundToInt() / 2f) } },
+                        valueRange = 1f..12f, steps = 21, colors = sliderColors(),
+                        modifier = Modifier.semantics { contentDescription = ride },
+                    )
+                }
+                if (model.hasTrains) {
+                    HorizontalDivider(Modifier.padding(start = 16.dp))
+                    SwitchRow("Trains", "Real times, but prices are estimates. Night trains may take longer than your limit.", form.trains) {
+                        model.edit { copy(trains = it) }
+                    }
+                }
+            }
+
+            Panel {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Adults", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    StepButton("−", "One adult fewer", form.adults > 1) { model.edit { copy(adults = adults - 1) } }
+                    Text("${form.adults}", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                    StepButton("+", "One adult more", form.adults < 9) { model.edit { copy(adults = adults + 1) } }
+                }
+                HorizontalDivider(Modifier.padding(start = 16.dp))
+                SwitchRow("Wizz Discount Club", "€10 off Wizz Air fares from €29.99, for you and one companion", model.settings.wizzClub) {
+                    model.change { copy(wizzClub = it) }
+                }
+            }
+
+            Button(onClick = { model.start() }, Modifier.fillMaxWidth().height(52.dp), enabled = form.from != null && form.to != null && form.from != form.to) {
+                Text("Find trips", style = MaterialTheme.typography.titleMedium)
+            }
+
+            if (model.settings.recent.isNotEmpty()) {
+                Text("Recent searches", style = MaterialTheme.typography.titleMedium)
+                Panel {
+                    model.settings.recent.forEachIndexed { i, search ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
+                        Field(null, "${search.from?.name} → ${search.to?.name}", search.describe()) { model.start(search) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (picking == Picking.DATES) {
+        DatesDialog(form.startDate, form.endDate, onClose = { picking = null }) { start, end ->
+            model.edit { copy(start = start.toString(), end = end.toString()) }
+            picking = null
+        }
+    }
+}
+
+private fun nightsLabel(low: Int, high: Int) = when {
+    high == 0 -> "None"
+    low == high -> nights(low)
+    else -> "$low to ${nights(high)}"
+}
+
+private fun hoursLabel(hours: Float) = if (hours % 1f == 0f) "${hours.toInt()} h" else "${hours.toInt()} h 30 min"
+
+private fun Form.describe() = listOfNotNull(
+    "${startDate.short()} – ${endDate.short()}",
+    "weekends".takeIf { weekendOnly },
+    nightsLabel(minNights, maxNights).takeIf { maxNights > 0 },
+    "$adults adults".takeIf { adults > 1 },
+    "rides up to ${hoursLabel(maxRideHours)}".takeIf { maxRideHours != 5f },
+    "no trains".takeIf { !trains },
+).joinToString(" · ")
+
+@Composable
+private fun Panel(content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { content() }
+}
+
+@Composable
+private fun PlaceRow(label: String, place: Place?, onClick: () -> Unit) =
+    Field(label, place?.name ?: "Choose a city", place?.let { country(it.country) }, onClick)
+
+@Composable
+private fun Field(label: String?, value: String, detail: String?, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (label != null) Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleMedium)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun SliderHeader(title: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun RowScope.StepButton(sign: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = description }) {
+        Text(sign, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+private fun CityScreen(label: String, find: suspend (String) -> List<City>, onClose: () -> Unit, onPick: (City) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var found by remember { mutableStateOf(emptyList<City>()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+
+    BackHandler(onBack = onClose)
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(text) {
+        message = null
+        if (text.trim().length < 2) {
+            found = emptyList()
+            return@LaunchedEffect
+        }
+        delay(300) // wait for a pause in typing
+        try {
+            found = find(text.trim())
+            if (found.isEmpty()) message = "No city found. Try its local name."
+        } catch (e: SourceException) {
+            found = emptyList()
+            message = e.advice()
+        }
+    }
+
+    Scaffold(topBar = { BackBar(label, onClose) }) { insets ->
+        Column(Modifier.padding(insets).consumeWindowInsets(insets).imePadding().padding(horizontal = 20.dp)) {
+            OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("City") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false),
+            )
+            message?.let { Text(it, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            LazyColumn(Modifier.padding(top = 8.dp)) {
+                items(found, key = { it.id }) { city ->
+                    Column(Modifier.fillMaxWidth().clickable { onPick(city) }.heightIn(min = 56.dp).padding(vertical = 10.dp)) {
+                        Text(city.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(country(city.country), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DatesDialog(start: LocalDate, end: LocalDate, onClose: () -> Unit, onPick: (LocalDate, LocalDate) -> Unit) {
+    fun millis(day: LocalDate) = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+    val today = remember { LocalDate.now() }
+    val state = rememberDateRangePickerState(
+        millis(start), millis(end), millis(start), today.year..today.year + 1,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = day(utcTimeMillis) in today..today.plusDays(330)
+        },
+    )
+    DatePickerDialog(
+        onDismissRequest = onClose,
+        confirmButton = {
+            val first = state.selectedStartDateMillis
+            TextButton(onClick = { first?.let { onPick(day(it), day(state.selectedEndDateMillis ?: it)) } }, enabled = first != null) { Text("Set dates") }
+        },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    ) {
+        DateRangePicker(
+            state, Modifier.weight(1f), showModeToggle = false,
+            title = { Text("Leave and arrive between", Modifier.padding(start = 24.dp, top = 20.dp), style = MaterialTheme.typography.labelLarge) },
+            colors = DatePickerDefaults.colors(dayInSelectionRangeContainerColor = MaterialTheme.colorScheme.primaryContainer),
+        )
+    }
+}

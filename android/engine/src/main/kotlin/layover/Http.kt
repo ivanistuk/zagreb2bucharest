@@ -1,0 +1,157 @@
+package layover
+
+import java.io.File
+import java.io.IOException
+import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** A data source refused or failed a request. */
+open class SourceException(message: String) : Exception(message)
+
+/** Worth another try after a pause, up to [tries] in all. */
+open class TemporaryException(message: String, val tries: Int = 4) : SourceException(message)
+
+/** The phone can't even look up the site's address, so waiting longer won't help. */
+class OfflineException : TemporaryException("no internet connection", tries = 2)
+
+/** Remembers answers in a folder, or only in memory without one. Safe to delete at any time. */
+class DiskCache(private val folder: File?, private val now: () -> Long = System::currentTimeMillis) {
+    private val memory = ConcurrentHashMap<String, Pair<Long, String>>()
+
+    fun get(key: String): String? {
+        val entry = (if (folder == null) memory[key] else read(key)) ?: return null
+        return entry.second.takeIf { entry.first > now() }
+    }
+
+    fun put(key: String, value: String, keep: Duration) {
+        val expires = now() + keep.inWholeMilliseconds
+        if (folder == null) {
+            memory[key] = expires to value
+            return
+        }
+        try {
+            folder.mkdirs()
+            val part = File.createTempFile("part", null, folder)
+            GZIPOutputStream(part.outputStream()).bufferedWriter().use { it.write("$expires\n$value") }
+            part.renameTo(file(key))
+        } catch (_: IOException) {
+            // A full disk only means asking again next time.
+        }
+    }
+
+    /** Removes answers that are out of date. */
+    fun prune() {
+        folder?.listFiles()?.forEach { f ->
+            val expires = runCatching { unpack(f).use { it.readLine().toLong() } }.getOrDefault(0)
+            if (expires < now()) f.delete()
+        }
+    }
+
+    private fun read(key: String): Pair<Long, String>? = try {
+        val text = file(key).takeIf { it.exists() }?.let { f -> unpack(f).use { it.readText() } }
+        text?.let { it.substringBefore('\n').toLong() to it.substringAfter('\n') }
+    } catch (_: IOException) {
+        null
+    } catch (_: NumberFormatException) {
+        null
+    }
+
+    private fun unpack(file: File) = GZIPInputStream(file.inputStream()).bufferedReader()
+
+    private fun file(key: String): File {
+        val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+        return File(folder, hash.joinToString("") { "%02x".format(it) }.take(40))
+    }
+}
+
+/** Cached requests that stay gentle on sites we have no contract with. */
+class Http(
+    private val cache: DiskCache,
+    private val client: OkHttpClient = OkHttpClient(),
+    private val parallelPerHost: Int = 3,
+    private val pause: Duration = 1.5.seconds,
+) {
+    private val slots = ConcurrentHashMap<String, Semaphore>()
+
+    /** [parse] also decides whether an answer is good enough to remember. */
+    suspend fun <T> get(url: String, params: Map<String, String>, keep: Duration, agent: String = USER_AGENT, parse: (String) -> T): T {
+        val full = url.toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+        return cached("GET $full", full, null, keep, agent, parse)
+    }
+
+    suspend fun <T> post(url: String, json: String, keep: Duration, parse: (String) -> T): T =
+        cached("POST $url $json", url.toHttpUrl(), json, keep, USER_AGENT, parse)
+
+    private suspend fun <T> cached(key: String, url: HttpUrl, json: String?, keep: Duration, agent: String, parse: (String) -> T): T {
+        cache.get(key)?.let { return read(url, it, parse) }
+        var attempt = 1
+        while (true) {
+            try {
+                val text = send(url, json, agent)
+                return read(url, text, parse).also { cache.put(key, text, keep) }
+            } catch (e: TemporaryException) {
+                if (attempt >= e.tries) throw e
+            }
+            delay((pause.inWholeMilliseconds * attempt * attempt).milliseconds)
+            attempt++
+        }
+    }
+
+    private fun <T> read(url: HttpUrl, text: String, parse: (String) -> T): T = try {
+        parse(text)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SourceException) {
+        throw e
+    } catch (_: Exception) {
+        throw SourceException("${url.host} sent an answer the app doesn't understand")
+    }
+
+    private suspend fun send(url: HttpUrl, json: String?, agent: String): String {
+        val request = Request.Builder().url(url)
+            .header("User-Agent", agent)
+            .header("Accept", "application/json, text/event-stream")
+            .apply { if (json != null) post(json.toRequestBody("application/json".toMediaType())) }
+            .build()
+        return slots.getOrPut(url.host) { Semaphore(parallelPerHost) }.withPermit {
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    client.newCall(request).execute().use { response ->
+                        val code = response.code
+                        when {
+                            response.isSuccessful -> response.body.string()
+                            code == 429 || code >= 500 -> throw TemporaryException("${url.host} is busy ($code)")
+                            else -> throw SourceException("${url.host} refused the request ($code)")
+                        }
+                    }
+                }
+            } catch (_: UnknownHostException) {
+                throw OfflineException()
+            } catch (_: IOException) {
+                throw TemporaryException("${url.host} can't be reached", tries = 2)
+            }
+        }
+    }
+
+    private companion object {
+        const val USER_AGENT = "layover-app/1.0"
+    }
+}

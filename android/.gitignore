@@ -1,0 +1,8 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# The signing key: keep a private backup, never commit it.
+keystore.properties
+*.jks
+.idea/

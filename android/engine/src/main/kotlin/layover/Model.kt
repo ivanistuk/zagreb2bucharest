@@ -1,0 +1,133 @@
+package layover
+
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
+
+enum class Mode { BUS, TRAIN, FLIGHT, TRANSFER }
+
+/** One vehicle within a leg, so a change on the way can be shown. */
+data class Segment(
+    val carrier: String,
+    val number: String,
+    val from: String,
+    val to: String,
+    val fromCity: String,
+    val toCity: String,
+    val depart: ZonedDateTime,
+    val arrive: ZonedDateTime,
+    /** A night train, where you can lie down. */
+    val sleeper: Boolean = false,
+)
+
+/** One stage of a trip. [fare] is in EUR for the whole party, before any discount; for trains it's an estimate. */
+data class Leg(
+    val mode: Mode,
+    val from: String,
+    val to: String,
+    val depart: ZonedDateTime,
+    val arrive: ZonedDateTime,
+    val fare: Double,
+    val carrier: String = "",
+    val number: String = "",
+    val changes: Int = 0,
+    val segments: List<Segment> = emptyList(),
+    val cabinBag: Boolean = false,
+    val url: String = "",
+) {
+    val duration: Duration get() = Duration.between(depart, arrive)
+
+    /** The part of a ride that counts towards the longest one you accept: all but the night train. */
+    val awake: Duration
+        get() = segments.filter { it.sleeper }.fold(duration) { rest, s -> rest - Duration.between(s.depart, s.arrive) }
+
+    /** Only a non-stop Wizz Air flight has a known Wizz fare to discount. */
+    val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
+}
+
+data class Trip(
+    val legs: List<Leg>,
+    val adults: Int,
+    val via: String = "",
+    val nights: Int = 0,
+    val layover: Duration = Duration.ZERO,
+) {
+    val depart: ZonedDateTime get() = legs.first().depart
+    val arrive: ZonedDateTime get() = legs.last().arrive
+    val elapsed: Duration get() = Duration.between(depart, arrive)
+
+    /** A stay of one or more nights is a visit, not travel, so it's left out. */
+    val travelTime: Duration get() = if (nights > 0) elapsed - layover else elapsed
+
+    /** Whether the price holds a guess that matters. Transfers are too small to count. */
+    val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN }
+
+    fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) }
+}
+
+/** Wizz Discount Club Standard: EUR 10 off fares from EUR 29.99, for the member and one companion. */
+object WizzClub {
+    const val DISCOUNT = 10.0
+    const val FARE_FROM = 29.99
+    const val PEOPLE = 2
+
+    fun discount(leg: Leg, adults: Int): Double =
+        if (leg.isWizz && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
+}
+
+fun Leg.price(adults: Int, wizzClub: Boolean): Double =
+    if (wizzClub) fare - WizzClub.discount(this, adults) else fare
+
+data class City(
+    val id: String,
+    val name: String,
+    val country: String,
+    val lat: Double,
+    val lon: Double,
+    /** Shortest ride to or from the city it was looked up for. */
+    val rideMinutes: Int = 0,
+    /** Rough EUR per person. */
+    val priceHint: Double? = null,
+    val popularity: Long = 0,
+    /** Only a night train gets there. */
+    val overnight: Boolean = false,
+)
+
+data class Query(
+    val origin: City,
+    val destination: City,
+    /** Earliest departure. */
+    val start: LocalDate,
+    /** Latest arrival. */
+    val end: LocalDate,
+    val adults: Int = 1,
+    val maxRideHours: Double = 5.0,
+    val minNights: Int = 0,
+    val maxNights: Int = 0,
+    val weekendOnly: Boolean = false,
+    val trains: Boolean = true,
+    val fridayFrom: LocalTime = LocalTime.of(16, 0),
+    val airportMinutes: Long = 120,
+    val delayMinutes: Long = 45,
+    val valuePerHour: Double = 10.0,
+    /** How many flights to look up buses for. */
+    val details: Int = 30,
+) {
+    /** Days a trip may involve a flight. */
+    val days: List<LocalDate>
+        get() = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }
+            .filter { !weekendOnly || it.dayOfWeek.value >= 5 }.toList()
+}
+
+/** How many nights you'd need a bed for: the number of 03:00s in the gap. */
+fun nightsBetween(start: ZonedDateTime, end: ZonedDateTime): Int {
+    var mark = start.with(LocalTime.of(3, 0))
+    if (mark <= start) mark = mark.plusDays(1)
+    var nights = 0
+    while (mark < end) {
+        nights++
+        mark = mark.plusDays(1)
+    }
+    return nights
+}

@@ -1,0 +1,24 @@
+[project]
+name = "layover"
+version = "0.1.0"
+description = "Finds cheap one-way trips that combine a bus with a flight from another city"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["httpx>=0.27", "tzdata"]
+
+[project.scripts]
+layover = "layover.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/layover"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

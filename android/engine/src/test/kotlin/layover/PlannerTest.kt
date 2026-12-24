@@ -1,0 +1,278 @@
+package layover
+
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.temporal.TemporalAdjusters
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+
+private val CET = ZoneId.of("Europe/Zagreb")
+private val MONDAY = LocalDate.of(2027, 1, 1).with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+private val FRIDAY = MONDAY.plusDays(4)
+private val ZAGREB = City("zag", "Zagreb", "HR", 45.803, 15.992)
+private val BUCHAREST = City("buh", "Bucharest", "RO", 44.433, 26.103)
+private val BUDAPEST = City("bud", "Budapest", "HU", 47.474, 19.098, 235, 16.0, 900)
+
+private fun at(day: LocalDate, time: String): ZonedDateTime = day.atTime(LocalTime.parse(time)).atZone(CET)
+private fun bus(day: LocalDate, start: String, end: String, price: Double = 17.0) =
+    Leg(Mode.BUS, "Zagreb", "Budapest Népliget", at(day, start), at(day, end), price, "FlixBus")
+private fun flight(day: LocalDate, start: String, end: String, price: Double = 30.0, carrier: String = "Wizz Air") =
+    Leg(Mode.FLIGHT, "BUD", "BBU", at(day, start), at(day, end), price, carrier, "W63292")
+private fun trip(price: Double, hours: Long, start: ZonedDateTime = at(FRIDAY, "08:00"), nights: Int = 0) =
+    Trip(listOf(Leg(Mode.BUS, "a", "b", start, start.plusHours(hours), price)), 1, nights = nights)
+private fun query(change: Query.() -> Query = { this }) = Query(ZAGREB, BUCHAREST, MONDAY, MONDAY.plusDays(6)).change()
+
+private class FakeGround(val rides: List<Leg>) : GroundSource {
+    override suspend fun findCities(text: String) = listOf(ZAGREB)
+    override suspend fun reachable(city: City) = if (city == ZAGREB) listOf(BUDAPEST) else emptyList()
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) =
+        rides.filter { from == ZAGREB && to == BUDAPEST && it.depart.toLocalDate() == day }
+}
+
+private class FakeFlights(val legs: List<Leg>, val error: SourceException? = null) : FlightSource {
+    override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean): List<Leg> {
+        if (error != null) throw error
+        return legs.filter { leg -> from.any { it.iata == leg.from } && to.any { it.iata == leg.to } }
+    }
+    override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query) = direct(from, to, q, true)
+    override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = direct(from, to, q, true)
+}
+
+private class FakeFares(val legs: List<Leg> = emptyList()) : FareFinder {
+    override suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query) =
+        legs.filter { it.from == from.iata && it.to == to.iata }
+}
+
+private class FakeTrains(val cities: List<City>, val rides: List<Leg>, val homeOnly: Boolean = true) : TrainSource {
+    val asked = mutableListOf<LocalDate>()
+    override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query) = if (arriving && homeOnly) emptyList() else cities
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = rides.filter { it.depart.toLocalDate() == day }.also { asked += day }
+}
+
+private suspend fun search(rides: List<Leg>, flights: List<Leg>, fares: List<Leg> = emptyList(), q: Query = query()) =
+    Planner(FakeGround(rides), FakeFlights(flights), FakeFares(fares)).search(q)
+
+class PlannerTest {
+    @Test
+    fun `finds bus plus flight via Budapest`() = runTest {
+        val trip = search(listOf(bus(FRIDAY, "07:30", "12:20")), listOf(flight(FRIDAY, "18:00", "19:30"))).trips.single()
+        assertEquals("Budapest", trip.via)
+        assertEquals(0, trip.nights)
+        assertEquals(listOf(Mode.BUS, Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER), trip.legs.map { it.mode })
+        assertTrue(trip.price(false) > 47)
+    }
+
+    @Test
+    fun `a connection that is too tight is dropped`() = runTest {
+        // Arrives 12:20, plus ~45 min transfer, 45 min slack and 2 h at the airport.
+        assertTrue(search(listOf(bus(FRIDAY, "07:30", "12:20")), listOf(flight(FRIDAY, "15:00", "16:30"))).trips.isEmpty())
+    }
+
+    @Test
+    fun `respects the longest ride and says why nothing fits`() = runTest {
+        val rides = listOf(bus(FRIDAY, "07:30", "13:00"))
+        val flights = listOf(flight(FRIDAY, "20:00", "21:30"))
+        val result = search(rides, flights)
+        assertTrue(result.trips.isEmpty())
+        assertTrue("longer ride" in result.notes.single())
+        assertEquals(1, search(rides, flights, q = query { copy(maxRideHours = 6.0) }).trips.size)
+    }
+
+    @Test
+    fun `nights in the layover city`() = runTest {
+        val rides = listOf(bus(MONDAY, "07:30", "12:20"), bus(MONDAY.plusDays(1), "07:30", "12:20"))
+        val flights = listOf(flight(MONDAY.plusDays(2), "18:00", "19:30"))
+        val one = search(rides, flights, q = query { copy(minNights = 1, maxNights = 1) }).trips.single()
+        assertEquals(1, one.nights)
+        assertTrue(one.travelTime < Duration.ofHours(12) && one.elapsed > Duration.ofHours(30))
+        // Leaves for the airport on the day of the flight, not when the bus arrives.
+        assertEquals(at(MONDAY.plusDays(2), "16:00"), one.legs.single { it.mode == Mode.TRANSFER && it.to == "BUD" }.arrive)
+        val upToTwo = search(rides, flights, q = query { copy(minNights = 1, maxNights = 2) }).trips
+        assertEquals(setOf(1, 2), upToTwo.map { it.nights }.toSet())
+        assertTrue(search(rides, flights).trips.isEmpty())
+    }
+
+    @Test
+    fun `the same flight from two sources is listed once at the lower price`() = runTest {
+        val trips = search(
+            listOf(bus(FRIDAY, "07:30", "12:20")), listOf(flight(FRIDAY, "18:00", "19:30", 37.0)),
+            listOf(flight(FRIDAY, "18:00", "19:30", 34.0)),
+        ).trips
+        assertEquals(34.0, trips.single().legs.first { it.mode == Mode.FLIGHT }.fare)
+    }
+
+    @Test
+    fun `a failing source is reported and the rest still works`() = runTest {
+        val result = Planner(
+            FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), FakeFlights(emptyList(), SourceException("Kiwi is busy")),
+            FakeFares(listOf(flight(FRIDAY, "18:00", "19:30"))),
+        ).search(query())
+        assertEquals(1, result.trips.size)
+        assertEquals(listOf("Some flights are missing: Kiwi is busy."), result.notes)
+    }
+
+    @Test
+    fun `no connection fails the search unless another source has trips`() = runTest {
+        val rides = FakeGround(listOf(bus(FRIDAY, "07:30", "12:20")))
+        val gone = FakeFlights(emptyList(), OfflineException())
+        assertTrue(runCatching { Planner(rides, gone, FakeFares()).search(query()) }.exceptionOrNull() is OfflineException)
+        assertEquals(1, Planner(rides, gone, FakeFares(listOf(flight(FRIDAY, "18:00", "19:30")))).search(query()).trips.size)
+    }
+
+    private fun train(day: LocalDate, start: String, end: String, sleeper: Boolean = false, later: Long = 0) = Leg(
+        Mode.TRAIN, "Zagreb", "Budapest-Keleti", at(day, start), at(day.plusDays(later), end), 31.0, "HŽ", "EC 1",
+        segments = listOf(Segment("HŽ", "EC 1", "", "", "Zagreb", "Budapest-Keleti", at(day, start), at(day.plusDays(later), end), sleeper)),
+    )
+
+    @Test
+    fun `a train connects a flight that no bus fits`() = runTest {
+        val trains = FakeTrains(listOf(BUDAPEST), listOf(train(FRIDAY, "07:00", "11:30")))
+        val flights = listOf(flight(FRIDAY, "18:00", "19:30"), flight(FRIDAY, "20:00", "21:30"))
+        val trips = Planner(FakeGround(emptyList()), FakeFlights(flights), FakeFares(), trains).search(query()).trips
+        assertEquals(2, trips.size)
+        assertTrue(trips.all { it.estimated && it.legs.first().mode == Mode.TRAIN && it.via == "Budapest" })
+        assertEquals(listOf(FRIDAY), trains.asked) // once for both flights
+        assertTrue(Planner(FakeGround(emptyList()), FakeFlights(flights), FakeFares(), trains).search(query { copy(trains = false) }).trips.isEmpty())
+    }
+
+    @Test
+    fun `buses are shown while trains are looked up, and only so many are`() = runTest {
+        val days = (0L..6L).map { MONDAY.plusDays(it) }
+        val trains = FakeTrains(listOf(BUDAPEST, BUDAPEST.copy(id = "2", lat = 48.2, lon = 16.4)), days.map { train(it, "07:00", "11:30") }, homeOnly = false)
+        val flights = FakeFlights(days.flatMap { listOf(flight(it, "18:00", "19:30"), flight(it, "18:00", "19:30").copy(from = "VIE")) })
+        var early: Result? = null
+        val result = Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), flights, FakeFares(), trains).search(query(), onPartial = { early = it })
+        assertEquals(listOf(Mode.BUS), early!!.trips.map { it.legs.first().mode })
+        assertEquals(10, trains.asked.size)
+        assertEquals(11, result.trips.size)
+    }
+
+    @Test
+    fun `a timetable that never fits is looked up once for workdays and once for weekends`() = runTest {
+        val days = (0L..6L).map { MONDAY.plusDays(it) }
+        // The train arrives after the flight has left, except that on Wednesday there's a later flight.
+        val trains = FakeTrains(listOf(BUDAPEST), days.map { train(it, "09:00", "13:30") })
+        val flights = FakeFlights(days.map { flight(it, "12:00", "13:30") } + flight(MONDAY.plusDays(2), "20:00", "21:30"))
+        val trip = Planner(FakeGround(emptyList()), flights, FakeFares(), trains).search(query()).trips.single()
+        assertEquals(MONDAY.plusDays(2), trip.depart.toLocalDate())
+        assertEquals(listOf(MONDAY, MONDAY.plusDays(2), MONDAY.plusDays(5)), trains.asked.sorted())
+    }
+
+    @Test
+    fun `only a sleeper may run longer than the longest ride`() = runTest {
+        val flights = FakeFlights(listOf(flight(FRIDAY, "14:00", "15:30")))
+        suspend fun by(sleeper: Boolean) = Planner(FakeGround(emptyList()), flights, FakeFares(), FakeTrains(
+            listOf(BUDAPEST.copy(overnight = sleeper)), (0L..6L).map { train(MONDAY.plusDays(it), "20:00", "08:00", sleeper, 1) },
+        )).search(query()).trips
+        assertEquals(0, by(sleeper = true).single().nights)
+        assertTrue(by(sleeper = false).isEmpty())
+    }
+
+    @Test
+    fun `a train all the way needs no flight`() = runTest {
+        val trains = FakeTrains(listOf(BUCHAREST), listOf(train(MONDAY, "08:00", "12:00")))
+        val trip = Planner(FakeGround(emptyList()), FakeFlights(emptyList()), FakeFares(), trains).search(query()).trips.single()
+        assertEquals(listOf(Mode.TRAIN), trip.legs.map { it.mode })
+        assertEquals(31.0, trip.price(false))
+    }
+
+    @Test
+    fun `weekend only means Friday afternoon to Sunday`() {
+        val q = query { copy(end = MONDAY.plusDays(13), weekendOnly = true) }
+        fun ok(day: LocalDate, time: String) = Planner.allowed(trip(10.0, 5, at(day, time)), q)
+        assertTrue(ok(FRIDAY, "16:30") && ok(FRIDAY.plusDays(2), "09:00"))
+        assertTrue(!ok(FRIDAY, "15:30") && !ok(FRIDAY.plusDays(2), "22:00") && !ok(MONDAY, "09:00"))
+        assertEquals(setOf(5, 6, 7), q.days.map { it.dayOfWeek.value }.toSet())
+    }
+
+    @Test
+    fun `the whole trip stays inside the dates`() {
+        val q = query { copy(start = FRIDAY, end = FRIDAY) }
+        assertTrue(Planner.allowed(trip(10.0, 5), q))
+        assertTrue(!Planner.allowed(trip(10.0, 20), q))
+    }
+
+    @Test
+    fun `no single layover city takes every slot`() {
+        fun many(iata: String, fare: Double) = (0L..9L).map {
+            val stop = Hub.Stop(City(iata, iata, "", 0.0, 0.0, 240, 15.0), 15.0)
+            Candidate(flight(FRIDAY.plusDays(it), "10:00", "12:00", fare), rideFirst = Hub(Airports[iata]!!, listOf(stop)))
+        }
+        val chosen = Planner.shortlist(many("BUD", 20.0) + many("VIE", 60.0), query { copy(details = 9) })
+        assertEquals(mapOf("BUD>null" to 3, "VIE>null" to 3), chosen.groupingBy { it.group }.eachCount())
+    }
+}
+
+class RankingTest {
+    @Test
+    fun `nights are counted by the need for a bed`() {
+        fun nights(d1: Long, t1: String, d2: Long, t2: String) =
+            nightsBetween(at(FRIDAY.plusDays(d1), t1), at(FRIDAY.plusDays(d2), t2))
+        assertEquals(0, nights(0, "12:20", 0, "18:00"))
+        assertEquals(1, nights(0, "22:45", 1, "06:00"))
+        assertEquals(1, nights(0, "00:30", 0, "09:00"))
+        assertEquals(0, nights(0, "05:15", 0, "14:00"))
+        assertEquals(2, nights(0, "12:00", 2, "12:00"))
+    }
+
+    @Test
+    fun `only unbeaten trips are kept, separately per number of nights`() {
+        val cheap = trip(20.0, 12)
+        val fast = trip(50.0, 6)
+        val beaten = trip(55.0, 8)
+        val overnight = trip(15.0, 5, nights = 1)
+        val shown = rank(listOf(beaten, fast, cheap, overnight), 10.0, wizzClub = false, all = false)
+        assertEquals(mapOf(0 to listOf(fast, cheap), 1 to listOf(overnight)), shown)
+        assertEquals(listOf(cheap, fast), rank(listOf(fast, cheap), 1.0, wizzClub = false, all = false)[0])
+        assertEquals(3, rank(listOf(beaten, fast, cheap), 10.0, wizzClub = false, all = true).getValue(0).size)
+    }
+}
+
+class WizzClubTest {
+    private fun price(fare: Double, adults: Int = 1, carrier: String = "Wizz Air", club: Boolean = true) =
+        flight(FRIDAY, "10:10", "12:30", fare, carrier).price(adults, club)
+
+    @Test
+    fun `ten euros off from 29,99 per person`() {
+        assertEquals(21.0, price(21.0))
+        assertEquals(19.99, price(29.99), 1e-9)
+        assertEquals(49.0, price(59.0))
+        assertEquals(59.0, price(59.0, club = false))
+        assertEquals(42.0, price(42.0, adults = 2)) // 21 each
+        assertEquals(98.0, price(118.0, adults = 2))
+    }
+
+    @Test
+    fun `covers the member and one companion`() = assertEquals(157.0, price(177.0, adults = 3))
+
+    @Test
+    fun `only on Wizz Air's own non-stop flights`() {
+        assertEquals(59.0, price(59.0, carrier = "Ryanair"))
+        assertEquals(49.0, price(59.0, carrier = "Wizz Air Malta"))
+        assertEquals(60.0, flight(FRIDAY, "10:00", "12:00", 60.0, "Wizz Air").copy(changes = 1).price(1, true))
+    }
+
+    @Test
+    fun `the discount can change which trip is best`() {
+        val wizz = Trip(listOf(flight(FRIDAY, "10:00", "15:00", 60.0)), 1)
+        val other = Trip(listOf(flight(FRIDAY, "10:00", "15:00", 55.0, "Ryanair")), 1)
+        assertEquals(listOf(other), unbeaten(listOf(wizz, other), wizzClub = false))
+        assertEquals(listOf(wizz), unbeaten(listOf(wizz, other), wizzClub = true))
+    }
+}
+
+class GeoTest {
+    @Test
+    fun `every airport has a time zone`() {
+        assertEquals(567, Airports.all.size)
+        Airports.all.values.forEach { assertNotNull(it.zone) }
+        assertEquals("Orio al Serio (BG)", Airports["BGY"]?.city)
+    }
+}

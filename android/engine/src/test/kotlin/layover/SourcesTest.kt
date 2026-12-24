@@ -1,0 +1,274 @@
+package layover
+
+import java.io.File
+import java.net.ConnectException
+import java.net.UnknownHostException
+import java.time.LocalDate
+import kotlin.io.path.createTempDirectory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+
+private val START = LocalDate.of(2027, 2, 1)
+private val ZAG = City("zag", "Zagreb", "HR", 45.8, 16.0)
+private val BUH = City("buh", "Bucharest", "RO", 44.4, 26.1)
+
+/** An Http whose answers come from [answer], given the request body and how many came before. */
+private fun http(cache: DiskCache = DiskCache(null), answer: (body: String, count: Int) -> Pair<Int, String>): Http {
+    var count = 0
+    val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+        val body = Buffer().also { chain.request().body?.writeTo(it) }.readUtf8()
+        val (code, text) = answer(body, synchronized(chain.request().url.host) { ++count })
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("")
+            .body(text.toResponseBody("application/json".toMediaType())).build()
+    }).build()
+    return Http(cache, client, pause = Duration.ZERO)
+}
+
+private fun itinerary(day: LocalDate, from: String = "BUD", to: String = "BBU") = """
+    {"price":21.0,"bookingUrl":"https://kiwi.com/u/x","baggage":{"cabinBag":0},"outbound":{"segments":[
+    {"from":"$from","to":"$to","fromCity":"Budapest","toCity":"Bucharest","carrierName":"Wizz Air","flightNumber":"W63292",
+    "departureTime":"${day}T10:10:00","arrivalTime":"${day}T12:30:00"}]}}"""
+
+private fun page(itineraries: List<String>, error: String = "null") = "event: message\ndata: " +
+    """{"result":{"structuredContent":{"error":$error,"itineraries":[${itineraries.joinToString(",").replace("\n", " ")}]}}}""" + "\n\n"
+
+private fun arguments(body: String): JsonObject =
+    Json.parseToJsonElement(body).jsonObject.getValue("params").jsonObject.getValue("arguments").jsonObject
+
+private fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
+private fun day(text: String) = text.split("/").let { (d, m, y) -> LocalDate.of(y.toInt(), m.toInt(), d.toInt()) }
+private fun airports(vararg iata: String) = iata.map { Airports[it]!! }
+
+class KiwiTest {
+    @Test
+    fun `flights have local times`() = runBlocking {
+        val q = Query(ZAG, BUH, START, START.plusDays(6), weekendOnly = true)
+        var days = ""
+        val leg = Kiwi(http { body, _ -> days = arguments(body).str("fly_days"); 200 to page(listOf(itinerary(START))) })
+            .direct(airports("BUD"), airports("BBU"), q, true).single()
+        assertEquals("Wizz Air W63292", "${leg.carrier} ${leg.number}")
+        assertEquals(80, leg.duration.toMinutes()) // Bucharest is an hour ahead
+        assertEquals("5,6,0", days)
+    }
+
+    @Test
+    fun `busy airports are searched separately and the rest together`() = runBlocking {
+        val asked = mutableListOf<String>()
+        val kiwi = Kiwi(http { body, _ ->
+            val a = arguments(body)
+            val from = a.str("flyFrom").split(",").also { asked += a.str("flyFrom") }
+            val dates = generateSequence(day(a.str("departureDate"))) { it.plusDays(1) }.takeWhile { it <= day(a.str("departureDateTo")) }
+            val busy = dates.toList().flatMap { d -> from.filter { it in setOf("BUD", "VIE") }.map { itinerary(d, it) } }
+            200 to page((busy.ifEmpty { if ("SPU" in from) listOf(itinerary(START, "SPU")) else emptyList() }).take(15))
+        })
+        val legs = kiwi.direct(airports("LJU", "BUD", "SPU", "VIE"), airports("BBU"), Query(ZAG, BUH, START, START.plusDays(19)), true)
+        assertEquals(listOf("LJU,BUD,SPU,VIE", "BUD", "BUD", "VIE", "VIE", "LJU,SPU"), asked)
+        assertEquals(20, legs.count { it.from == "BUD" }) // every day, though a page holds 15
+        assertEquals(1, legs.count { it.from == "SPU" }) // not hidden by the busy ones
+    }
+
+    @Test
+    fun `an airport nobody asked for doesn't stop the search`() = runBlocking {
+        val asked = mutableListOf<String>()
+        val kiwi = Kiwi(http { body, _ ->
+            val from = arguments(body).str("flyFrom").also { asked += it }.split(",")
+            // Asked for Venice, Kiwi answers with Treviso.
+            200 to page(if ("VCE" in from) List(15) { itinerary(START, "TSF") } else from.map { itinerary(START, it) })
+        })
+        val found = kiwi.direct(airports("VIE", "VCE", "BUD"), airports("BBU"), Query(ZAG, BUH, START, START), true)
+        assertEquals(listOf("VIE,VCE,BUD", "VCE", "VIE,BUD"), asked)
+        assertEquals(setOf("TSF", "VIE", "BUD"), found.map { it.from }.toSet())
+    }
+
+    @Test
+    fun `long airport lists are split`() = runBlocking {
+        val asked = mutableListOf<Int>()
+        val kiwi = Kiwi(http { body, _ ->
+            val from = arguments(body).str("flyFrom").split(",").also { asked += it.size }
+            200 to page(if ("BUD" in from) listOf(itinerary(START)) else emptyList())
+        })
+        val many = Airports.all.values.filter { it.iata != "BUD" }.take(29) + airports("BUD")
+        val q = Query(ZAG, BUH, START, START)
+        assertEquals(1, kiwi.direct(many, airports("BBU"), q, true).size)
+        assertEquals(1, kiwi.cheapest(many, airports("BBU"), q.copy(adults = 2)).size)
+        assertEquals(listOf(25, 5, 25, 5), asked)
+    }
+
+    @Test
+    fun `a temporary error is tried again`() = runBlocking {
+        var tries = 0
+        val kiwi = Kiwi(http { _, n -> tries = n; 200 to if (n < 3) page(emptyList(), "\"Something went wrong.\"") else page(listOf(itinerary(START))) })
+        assertEquals(1, kiwi.direct(airports("BUD"), airports("BBU"), Query(ZAG, BUH, START, START), true).size)
+        assertEquals(3, tries)
+    }
+
+    @Test
+    fun `an answer in a new format is reported, not a crash`() {
+        val e = assertFailsWith<SourceException> {
+            runBlocking { Kiwi(http { _, _ -> 200 to "<html>" }).direct(airports("BUD"), airports("BBU"), Query(ZAG, BUH, START, START), true) }
+        }
+        assertTrue("mcp.kiwi.com" in e.message!!)
+    }
+}
+
+class OtherSourcesTest {
+    @Test
+    fun `FlixBus rides include the booking fee`() = runBlocking {
+        val ride = """{"status":"%s","departure":{"date":"2027-02-05T17:05:00+01:00","station_id":"s1"},
+            "arrival":{"date":"2027-02-05T21:00:00+01:00","station_id":"s2"},
+            "price":{"total":15.49,"total_with_platform_fee":16.88},"legs":[{"means_of_transport":"bus"}]}"""
+        val body = """{"stations":{"s1":{"name":"Zagreb"},"s2":{"name":"Budapest Kelenföld"}},
+            "trips":[{"results":{"a":${ride.format("available")},"b":${ride.format("full")}}}]}"""
+        val leg = FlixBus(http { _, _ -> 200 to body }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 1).single()
+        assertEquals(16.88, leg.fare)
+        assertEquals("Budapest Kelenföld", leg.to)
+        assertEquals(235, leg.duration.toMinutes())
+        assertTrue("rideDate=05.02.2027" in leg.url)
+    }
+
+    @Test
+    fun `Ryanair skips days without a fare`() = runBlocking {
+        val fares = """{"outbound":{"fares":[
+            {"day":"2027-02-01","departureDate":null,"arrivalDate":null,"price":null,"unavailable":true},
+            {"day":"2027-02-04","departureDate":"2027-02-04T10:50:00","arrivalDate":"2027-02-04T13:30:00","price":{"value":33.99}}]}}"""
+        val routes = """{"fares":[{"outbound":{"arrivalAirport":{"iataCode":"OTP"}}}]}"""
+        val ryanair = Ryanair(http { _, n -> 200 to if (n == 1) routes else fares })
+        val leg = ryanair.cheapestPerDay(Airports["VIE"]!!, Airports["OTP"]!!, Query(ZAG, BUH, START, START.plusDays(9), adults = 2)).single()
+        assertEquals(67.98, leg.fare, 1e-9)
+    }
+}
+
+class HttpTest {
+    @Test
+    fun `answers are remembered on disk until they expire`() = runBlocking {
+        val folder = createTempDirectory().toFile()
+        var now = 0L
+        var asked = 0
+        suspend fun ask() = http(DiskCache(folder) { now }) { _, _ -> asked++; 200 to "answer" }.get("https://example.com/", emptyMap(), 1.hours) { it }
+        repeat(2) { assertEquals("answer", ask()) }
+        assertEquals(1, asked)
+        now = 2.hours.inWholeMilliseconds
+        ask()
+        assertEquals(2, asked)
+        now = 9.hours.inWholeMilliseconds
+        DiskCache(folder) { now }.prune()
+        assertEquals(emptyList<File>(), folder.listFiles()!!.toList())
+        folder.deleteRecursively()
+        Unit
+    }
+
+    @Test
+    fun `gives up on a refusal at once but retries when busy`() {
+        for ((code, tries) in listOf(403 to 1, 503 to 4)) {
+            var asked = 0
+            assertFailsWith<SourceException> {
+                runBlocking { http { _, n -> asked = n; code to "" }.get("https://example.com/", emptyMap(), 1.hours) { it } }
+            }
+            assertEquals(tries, asked)
+        }
+    }
+
+    @Test
+    fun `without a connection it gives up soon`() {
+        for ((error, kind) in listOf(UnknownHostException() to OfflineException::class, ConnectException() to TemporaryException::class)) {
+            var asked = 0
+            val e = assertFailsWith<SourceException> {
+                runBlocking { http { _, n -> asked = n; throw error }.get("https://example.com/", emptyMap(), 1.hours) { it } }
+            }
+            assertEquals(2 to kind, asked to e::class)
+        }
+    }
+}
+
+class TransitousTest {
+    private val graz = City("graz", "Graz", "AT", 47.067, 15.442)
+    private val munich = City("muc", "Munich", "DE", 48.140, 11.558)
+    private var asked = mutableListOf<HttpUrl>()
+
+    private fun transitous(answer: (HttpUrl) -> String): Transitous {
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            synchronized(asked) { asked += chain.request().url }
+            assertEquals("layover/1 (+https://example.com)", chain.request().header("User-Agent"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body((if (chain.request().url.encodedPath.endsWith("/stops")) stops(chain.request().url) else answer(chain.request().url)).toResponseBody("application/json".toMediaType())).build()
+        }).build()
+        return Transitous(Http(DiskCache(null), client, pause = Duration.ZERO), "layover/1 (+https://example.com)") { LocalDate.of(2026, 12, 24) }
+    }
+
+    /** A busy suburban stop in the middle, and the main station 1 km north of it. */
+    private fun stops(url: HttpUrl): String {
+        val (south, east) = url.queryParameter("min")!!.split(",").map { it.toDouble() }
+        val (north, west) = url.queryParameter("max")!!.split(",").map { it.toDouble() }
+        val lat = (south + north) / 2
+        return """[{"name":"Centre","lat":$lat,"lon":${(east + west) / 2},"importance":0.9,"modes":["REGIONAL_RAIL","SUBWAY"]},
+            {"name":"Main","lat":${lat + 0.009},"lon":${(east + west) / 2},"importance":0.1,"modes":["LONG_DISTANCE"]}]"""
+    }
+
+    private fun part(mode: String, name: String, from: String, start: String, to: String, end: String) = """
+        {"mode":"$mode","agencyName":"HŽ","agencyUrl":"https://www.hzpp.hr/","displayName":"$name","cancelled":false,
+        "scheduledStartTime":"2027-02-${start}:00Z","scheduledEndTime":"2027-02-${end}:00Z",
+        "from":{"name":"$from","tz":"Europe/Belgrade"},"to":{"name":"$to","tz":"Europe/Vienna"}}"""
+    private fun plan(vararg itineraries: List<String>) = """{"itineraries":[${itineraries.joinToString(",") { """{"legs":[${it.joinToString(",")}]}""" }}]}"""
+
+    @Test
+    fun `a ride runs from the first train to the last`() = runBlocking {
+        val direct = listOf(
+            part("WALK", "", "START", "01T05:50", "Zagreb", "01T06:00"), part("LONG_DISTANCE", "EC 78", "Zagreb", "01T06:09", "Graz Hbf", "01T10:33"),
+            part("SUBWAY", "U1", "Graz Hbf", "01T10:40", "Graz", "01T10:45"),
+        )
+        val slower = listOf(
+            part("REGIONAL_RAIL", "R 1", "Zagreb", "01T06:00", "Maribor", "01T08:00"), part("WALK", "", "Maribor", "01T08:00", "Maribor", "01T08:05"),
+            part("REGIONAL_RAIL", "R 2", "Maribor", "01T08:30", "Graz Hbf", "01T10:40"),
+        )
+        val leg = transitous { plan(direct, slower, direct) }.rides(ZAG, graz, START, 2).single()
+        assertEquals("Zagreb to Graz Hbf, EC 78", "${leg.from} to ${leg.to}, ${leg.number}")
+        assertEquals("07:09 to 11:33", "${leg.depart.toLocalTime()} to ${leg.arrive.toLocalTime()}")
+        assertEquals(2 * trainEstimate(distanceKm(ZAG.lat, ZAG.lon, graz.lat, graz.lon), false), leg.fare)
+        assertEquals("https://www.hzpp.hr/", leg.url)
+        val plan = asked.single { it.encodedPath.endsWith("/plan") }
+        assertEquals(ZAG.lat + 0.009, plan.queryParameter("fromPlace")!!.substringBefore(",").toDouble(), 1e-6) // the main station
+    }
+
+    @Test
+    fun `time on a sleeper doesn't count as awake and costs a couchette`() = runBlocking {
+        val leg = transitous { plan(listOf(
+            part("NIGHT_RAIL", "EN 40414", "Zagreb", "01T18:21", "Salzburg", "02T03:21"), part("REGIONAL_RAIL", "BRB", "Salzburg", "02T04:00", "Munich", "02T06:00"),
+        )) }.rides(ZAG, munich, START, 1).single()
+        assertEquals(11 * 60 + 39L - 9 * 60, leg.awake.toMinutes())
+        assertEquals(trainEstimate(distanceKm(ZAG.lat, ZAG.lon, munich.lat, munich.lon), false) + 20, leg.fare)
+    }
+
+    @Test
+    fun `finds cities by day, near ones even after a long wait, and by sleeper`() = runBlocking {
+        val linz = City("far", "Linz", "AT", 48.306, 14.286)
+        val minutes = mapOf("47.067" to 400, "48.306" to 500, "48.14" to 900)
+        val source = transitous { url ->
+            val night = "NIGHT_RAIL" in url.queryParameter("transitModes")!!
+            """{"transit_durations":[${url.queryParameter("many")!!.split(",").joinToString(",") { place ->
+                val m = minutes.getValue(place.substringBefore(";"))
+                if (night == (m == 900)) """[{"duration":${m * 60}.0,"transfers":0}]""" else "[]"
+            }}]}"""
+        }
+        val found = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6)))
+        assertEquals(listOf("Graz 300 false", "Munich 900 true"), found.map { "${it.name} ${it.rideMinutes} ${it.overnight}" })
+        assertEquals(3, asked.count { "one-to-many" in it.encodedPath })
+        assertTrue(asked.mapNotNull { it.queryParameter("time") }.all { it.startsWith("2027-02-10") }) // a Wednesday
+    }
+}

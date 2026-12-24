@@ -1,0 +1,182 @@
+package layover
+
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.temporal.TemporalAdjusters
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.days
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+interface TrainSource {
+    /** Those of [among] with a train from [city], or to it when [arriving], that suits the longest ride in [q]. */
+    suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query): List<City>
+
+    suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg>
+}
+
+/** Couchettes start around EUR 20 above a seat on the same route. */
+private const val COUCHETTE = 20
+
+/** Roughly what a ticket bought early costs per person, fitted to the fares from Zagreb on seat61.com. */
+fun trainEstimate(km: Double, sleeper: Boolean): Double = (6 + 0.085 * km).roundToInt() + if (sleeper) COUCHETTE.toDouble() else 0.0
+
+/**
+ * Trains from Transitous, a volunteer-run service with timetables from all over
+ * Europe. It's free for open-source, non-commercial apps that say in [agent] how
+ * to reach their author (https://transitous.org/api/), up to 720 searches a day.
+ * After a few quick ones it takes about 3 seconds for each. It has hardly any
+ * prices, so those are estimates.
+ */
+class Transitous(
+    private val http: Http,
+    private val agent: String,
+    private val today: () -> LocalDate = LocalDate::now,
+) : TrainSource {
+
+    override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query): List<City> = coroutineScope {
+        val day = typicalDay(q.start)
+        val limit = (q.maxRideHours * 60).toInt()
+        val here = station(city) // looked up once, before the searches that all need it
+        val near = among.map { it to distanceKm(city.lat, city.lon, it.lat, it.lon) }.sortedBy { it.second }
+        fun within(km: Double) = near.filter { it.second <= km }.map { it.first }.take(MOST_CITIES)
+
+        val seated = (if (arriving) ARRIVALS else DEPARTURES).map { hour ->
+            async { minutes(here, city.zone, within(q.maxRideHours * KM_PER_HOUR), day, hour, arriving, limit + HOURS_APART * 60, SEATED) }
+        }
+        val sleeper = async { minutes(here, city.zone, within(SLEEPER_KM), day, if (arriving) 11 else 18, arriving, SLEEPER_LIMIT, SLEEPER) }
+
+        val found = mutableMapOf<City, Int>()
+        for ((c, time) in seated.awaitAll().flatMap { it.entries }) found[c] = minOf(time, found[c] ?: time)
+        // These times include the wait for the first train, so a city that isn't far may suit after all.
+        val byDay = found.filter { (c, time) ->
+            time <= limit || distanceKm(city.lat, city.lon, c.lat, c.lon) <= q.maxRideHours * SLOW_KM_PER_HOUR
+        }.mapValues { minOf(it.value, limit) }
+        val byNight = sleeper.await() - byDay.keys
+
+        fun City.reached(time: Int, overnight: Boolean) =
+            copy(rideMinutes = time, overnight = overnight, priceHint = trainEstimate(distanceKm(city.lat, city.lon, lat, lon), overnight))
+        byDay.map { (c, time) -> c.reached(time, false) } + byNight.map { (c, time) -> c.reached(time, true) }
+    }
+
+    /** The quickest trip to each city, counted from [hour] or, when [arriving], back from it. */
+    private suspend fun minutes(
+        here: Point, zone: ZoneId, others: List<City>, day: LocalDate, hour: Int, arriving: Boolean, limit: Int, modes: String,
+    ): Map<City, Int> {
+        if (others.isEmpty()) return emptyMap()
+        return ask("experimental/one-to-many-intermodal", mapOf(
+            "one" to "${here.lat};${here.lon}", "many" to others.joinToString(",") { "${it.lat};${it.lon}" },
+            "time" to day.atTime(hour, 0).atZone(zone).toInstant().toString(), "arriveBy" to "$arriving",
+            "maxTravelTime" to "$limit", "transitModes" to modes, "maxDirectTime" to "0", "maxTransfers" to "4",
+            // The others are given by their centre, so allow half an hour between that and the station.
+            "maxPreTransitTime" to if (arriving) "1800" else "900", "maxPostTransitTime" to if (arriving) "900" else "1800"), 30) { answer ->
+            others.zip(answer.jsonObject.list("transit_durations")).mapNotNull { (other, options) ->
+                options.jsonArray.mapNotNull { it.jsonObject.number("duration") }.minOrNull()?.let { other to (it / 60).toInt() }
+            }.toMap()
+        }
+    }
+
+    /** The main station of a city, or its centre if none is known. Searching from the exact spot is far quicker. */
+    private suspend fun station(city: City): Point {
+        val north = STATION_KM / 111
+        val east = north / cos(Math.toRadians(city.lat))
+        return ask("v6/map/stops", mapOf(
+            "min" to "${city.lat - north},${city.lon + east}", "max" to "${city.lat + north},${city.lon - east}",
+            "modes" to (LONG_DISTANCE + "REGIONAL_RAIL").joinToString(","), "grouped" to "true"), 30) { answer ->
+            answer.jsonArray.map { it.jsonObject }.maxWithOrNull(compareBy(
+                { stop -> stop.list("modes").any { it.jsonPrimitive.content in LONG_DISTANCE } }, { it.number("importance") ?: 0.0 },
+            ))?.let { Point(it.number("lat")!!, it.number("lon")!!) } ?: Point(city.lat, city.lon)
+        }
+    }
+
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> {
+        val a = station(from)
+        val b = station(to)
+        return ask("v6/plan", mapOf(
+            "fromPlace" to "${a.lat},${a.lon}", "toPlace" to "${b.lat},${b.lon}", "maxTransfers" to "4", "maxDirectTime" to "0",
+            "time" to day.atTime(LocalTime.MIDNIGHT).atZone(from.zone).toInstant().toString(),
+            "searchWindow" to "86400", "timetableView" to "true", "numItineraries" to "1", "detailedLegs" to "false",
+            "transitModes" to "$SEATED,NIGHT_RAIL"), 7) { answer ->
+            val legs = answer.jsonObject.list("itineraries").mapNotNull { leg(it.jsonObject, from, to, adults) }
+                .filter { it.depart.toLocalDate() == day }.distinctBy { it.depart to it.arrive }
+            legs.filter { a ->
+                legs.none { b -> b !== a && b.depart >= a.depart && b.arrive <= a.arrive && b.changes <= a.changes && b.awake <= a.awake }
+            }
+        }
+    }
+
+    private fun leg(itinerary: JsonObject, from: City, to: City, adults: Int): Leg? {
+        val parts = itinerary.list("legs").map { it.jsonObject }
+        // Getting to and from the station by foot or metro isn't part of the ride.
+        val first = parts.indexOfFirst { it.text("mode") in TRAINS }
+        val last = parts.indexOfLast { it.text("mode") in TRAINS }
+        if (first < 0) return null
+        val used = parts.subList(first, last + 1).filter { it.text("mode") != "WALK" }
+        if (used.any { it.textOrNull("cancelled") == "true" }) return null
+        val segments = used.map { p ->
+            val a = p.getValue("from").jsonObject
+            val b = p.getValue("to").jsonObject
+            Segment(
+                p.textOrNull("agencyName").orEmpty(), p.textOrNull("displayName") ?: p.textOrNull("routeShortName").orEmpty(),
+                "", "", a.text("name"), b.text("name"),
+                time(p.text("scheduledStartTime"), a, from), time(p.text("scheduledEndTime"), b, to), p.text("mode") == "NIGHT_RAIL",
+            )
+        }
+        val sleeps = segments.any { it.sleeper && Duration.between(it.depart, it.arrive).toHours() >= 5 }
+        return Leg(
+            Mode.TRAIN, segments.first().fromCity, segments.last().toCity, segments.first().depart, segments.last().arrive,
+            trainEstimate(distanceKm(from.lat, from.lon, to.lat, to.lon), sleeps) * adults,
+            segments.map { it.carrier }.filter { it.isNotEmpty() }.distinct().joinToString(" + "),
+            segments.map { it.number }.filter { it.isNotEmpty() }.joinToString(" + "),
+            segments.size - 1, segments,
+            url = used.first().textOrNull("agencyUrl").orEmpty().takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(),
+        )
+    }
+
+    private fun time(stamp: String, place: JsonObject, city: City) =
+        Instant.parse(stamp).atZone(place.textOrNull("tz")?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: city.zone)
+
+    private suspend fun <T> ask(path: String, params: Map<String, String>, keepDays: Int, parse: (JsonElement) -> T): T =
+        http.get("https://api.transitous.org/api/$path", params, keepDays.days, agent) { parse(Json.parseToJsonElement(it)) }
+
+    /** One weekday stands for the whole month, so its answers can be reused. */
+    private fun typicalDay(start: LocalDate): LocalDate {
+        val inMonth = start.withDayOfMonth(8).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY))
+        return if (inMonth > today()) inMonth else today().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
+    }
+
+    private val City.zone: ZoneId get() = Airports.zones[country]?.let(ZoneId::of) ?: ZoneOffset.UTC
+
+    private data class Point(val lat: Double, val lon: Double)
+
+    private companion object {
+        val TRAINS = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "REGIONAL_RAIL", "SUBURBAN", "NIGHT_RAIL")
+        const val SEATED = "HIGHSPEED_RAIL,LONG_DISTANCE,REGIONAL_RAIL,SUBURBAN,SUBWAY"
+        const val SLEEPER = "NIGHT_RAIL,SUBURBAN,SUBWAY"
+
+        val LONG_DISTANCE = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL")
+        const val STATION_KM = 5.0 // how far from the centre a main station may be
+
+        const val HOURS_APART = 6
+        val DEPARTURES = listOf(6, 12)
+        val ARRIVALS = listOf(14, 20)
+        const val KM_PER_HOUR = 140.0 // as the crow flies, for the fastest trains
+        const val SLOW_KM_PER_HOUR = 45.0
+        const val SLEEPER_KM = 1000.0
+        const val SLEEPER_LIMIT = 16 * 60
+        const val MOST_CITIES = 128 // the server takes no more at once
+    }
+}
