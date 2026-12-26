@@ -31,6 +31,7 @@ data class Form(
     val maxRideHours: Float = 5f,
     val adults: Int = 1,
     val trains: Boolean = true,
+    val avoidNight: Boolean = false,
 ) {
     val startDate: LocalDate get() = LocalDate.parse(start)
     val endDate: LocalDate get() = LocalDate.parse(end)
@@ -46,7 +47,8 @@ data class Form(
         return Query(
             origin = (from ?: return null).toCity(), destination = (to ?: return null).toCity(),
             start = startDate, end = endDate, adults = adults, maxRideHours = maxRideHours.toDouble(),
-            minNights = minNights, maxNights = maxNights, weekendOnly = weekendOnly, trains = trains, valuePerHour = hourValue.toDouble(),
+            minNights = minNights, maxNights = maxNights, weekendOnly = weekendOnly, trains = trains, avoidNight = avoidNight,
+            valuePerHour = hourValue.toDouble(),
         )
     }
 }

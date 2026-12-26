@@ -84,7 +84,9 @@ class Planner(
 
         // One site that can't be found may be gone for good, so that alone doesn't end the search.
         if (all.isEmpty() && notes.offline) throw OfflineException()
-        if (all.isEmpty() && candidates.isNotEmpty()) {
+        if (all.isEmpty() && q.avoidNight) {
+            notes += "Nothing fits without travelling at night. Try allowing it, a longer ride or a night on the way."
+        } else if (all.isEmpty() && candidates.isNotEmpty()) {
             notes += "There are flights, but no bus or train fits them. Try a longer ride or a night on the way."
         }
         Result(all, notes.list())
@@ -281,13 +283,25 @@ class Planner(
                 return c.flight.fare + hub.priceHint * q.adults + q.valuePerHour * (ride / 60.0 + hours)
             }
             val perGroup = mutableMapOf<String, Int>()
-            return candidates.sortedWith(compareBy({ rough(it) }, { it.flight.depart })).filter {
+            return candidates.filter { !q.avoidNight || byDay(it, q) }.sortedWith(compareBy({ rough(it) }, { it.flight.depart })).filter {
                 val taken = perGroup.getOrDefault(it.group, 0)
                 (taken < maxOf(2, q.details / 3)).also { ok -> if (ok) perGroup[it.group] = taken + 1 }
             }.take(q.details)
         }
 
+        /** Whether the flight, and getting to and from its airports, leave the night free. */
+        private fun byDay(c: Candidate, q: Query): Boolean {
+            fun km(hub: Hub?, city: City, iata: String) = hub?.stops?.minOf { it.km }
+                ?: Airports[iata]?.let { distanceKm(city.lat, city.lon, it.lat, it.lon) } ?: 0.0
+            val there = km(c.rideFirst, q.origin, c.flight.from)
+            val back = km(c.rideLast, q.destination, c.flight.to)
+            val leave = c.flight.depart.minusMinutes(q.airportMinutes + transferEstimate(there).minutes)
+            return listOf(transfer("", "", leave, there, q), c.flight, transfer("", "", c.flight.arrive.plusMinutes(EXIT_MINUTES), back, q))
+                .none { it.atNight }
+        }
+
         internal fun allowed(trip: Trip, q: Query): Boolean {
+            if (q.avoidNight && trip.legs.any { it.atNight }) return false
             val leaves = trip.depart.toLocalDate()
             val arrives = trip.arrive.toLocalDate()
             if (leaves < q.start || arrives > q.end) return false

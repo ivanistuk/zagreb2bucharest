@@ -202,6 +202,11 @@ class Kiwi(private val http: Http) : FlightSource {
                     put("max_sector_stopovers", changes)
                     put("sort", sort)
                     if (q.weekendOnly) put("fly_days", "5,6,0")
+                    if (q.avoidNight) { // or night flights could fill the page
+                        put("dtime_from", NIGHT_TO + q.airportMinutes / 60)
+                        put("atime_from", NIGHT_TO)
+                        put("allow_overnight_stopovers", false)
+                    }
                 }
             }
         }

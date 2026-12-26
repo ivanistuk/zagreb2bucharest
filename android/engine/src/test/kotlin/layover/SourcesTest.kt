@@ -98,6 +98,15 @@ class KiwiTest {
     }
 
     @Test
+    fun `flights at night are left out on request`() = runBlocking {
+        val asked = mutableListOf<JsonObject>()
+        val kiwi = Kiwi(http { body, _ -> asked += arguments(body); 200 to page(emptyList()) })
+        for (avoid in listOf(true, false)) kiwi.cheapest(airports("BUD"), airports("BBU"), Query(ZAG, BUH, START, START, avoidNight = avoid))
+        assertEquals("7 5 false", listOf("dtime_from", "atime_from", "allow_overnight_stopovers").joinToString(" ") { asked[0].str(it) })
+        assertTrue("dtime_from" !in asked[1])
+    }
+
+    @Test
     fun `long airport lists are split`() = runBlocking {
         val asked = mutableListOf<Int>()
         val kiwi = Kiwi(http { body, _ ->
@@ -269,6 +278,8 @@ class TransitousTest {
         val found = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6)))
         assertEquals(listOf("Graz 300 false", "Munich 900 true"), found.map { "${it.name} ${it.rideMinutes} ${it.overnight}" })
         assertEquals(3, asked.count { "one-to-many" in it.encodedPath })
+        val byDay = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6), avoidNight = true))
+        assertEquals(listOf("Graz"), byDay.map { it.name })
         assertTrue(asked.mapNotNull { it.queryParameter("time") }.all { it.startsWith("2027-02-10") }) // a Wednesday
     }
 }

@@ -57,7 +57,7 @@ class Transitous(
         val seated = (if (arriving) ARRIVALS else DEPARTURES).map { hour ->
             async { minutes(here, city.zone, within(q.maxRideHours * KM_PER_HOUR), day, hour, arriving, limit + HOURS_APART * 60, SEATED) }
         }
-        val sleeper = async { minutes(here, city.zone, within(SLEEPER_KM), day, if (arriving) 11 else 18, arriving, SLEEPER_LIMIT, SLEEPER) }
+        val sleeper = async { if (q.avoidNight) emptyMap() else minutes(here, city.zone, within(SLEEPER_KM), day, if (arriving) 11 else 18, arriving, SLEEPER_LIMIT, SLEEPER) }
 
         val found = mutableMapOf<City, Int>()
         for ((c, time) in seated.awaitAll().flatMap { it.entries }) found[c] = minOf(time, found[c] ?: time)

@@ -128,9 +128,12 @@ fun SearchScreen(model: LayoverViewModel) {
                 }
                 if (model.hasTrains) {
                     HorizontalDivider(Modifier.padding(start = 16.dp))
-                    SwitchRow("Trains", "Real times, but prices are estimates. Night trains may take longer than your limit.", form.trains) {
-                        model.edit { copy(trains = it) }
-                    }
+                    val night = if (form.avoidNight) "" else " Night trains may take longer than your limit."
+                    SwitchRow("Trains", "Real times, but prices are estimates.$night", form.trains) { model.edit { copy(trains = it) } }
+                }
+                HorizontalDivider(Modifier.padding(start = 16.dp))
+                SwitchRow("No night travel", "Nothing on the move from 1:00 to 5:00, not even on the way to an airport", form.avoidNight) {
+                    model.edit { copy(avoidNight = it) }
                 }
             }
 
@@ -186,6 +189,7 @@ private fun Form.describe() = listOfNotNull(
     "$adults adults".takeIf { adults > 1 },
     "rides up to ${hoursLabel(maxRideHours)}".takeIf { maxRideHours != 5f },
     "no trains".takeIf { !trains },
+    "not at night".takeIf { avoidNight },
 ).joinToString(" · ")
 
 @Composable

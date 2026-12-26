@@ -5,6 +5,10 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
 
+/** The hours when a trip that avoids the night may not be on the move. */
+const val NIGHT_FROM = 1
+const val NIGHT_TO = 5
+
 enum class Mode { BUS, TRAIN, FLIGHT, TRANSFER }
 
 /** One vehicle within a leg, so a change on the way can be shown. */
@@ -41,6 +45,15 @@ data class Leg(
     /** The part of a ride that counts towards the longest one you accept: all but the night train. */
     val awake: Duration
         get() = segments.filter { it.sleeper }.fold(duration) { rest, s -> rest - Duration.between(s.depart, s.arrive) }
+
+    /** Whether any of it, changes included, falls between 1:00 and 5:00 local time. */
+    val atNight: Boolean
+        get() {
+            val leaves = depart.toLocalDateTime()
+            val arrives = arrive.toLocalDateTime()
+            return generateSequence(leaves.toLocalDate()) { it.plusDays(1) }.takeWhile { it <= arrives.toLocalDate() }
+                .any { leaves < it.atTime(NIGHT_TO, 0) && arrives > it.atTime(NIGHT_FROM, 0) }
+        }
 
     /** Only a non-stop Wizz Air flight has a known Wizz fare to discount. */
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
@@ -107,6 +120,8 @@ data class Query(
     val maxNights: Int = 0,
     val weekendOnly: Boolean = false,
     val trains: Boolean = true,
+    /** Nothing on the move between [NIGHT_FROM] and [NIGHT_TO]. Staying in a city overnight is fine. */
+    val avoidNight: Boolean = false,
     val fridayFrom: LocalTime = LocalTime.of(16, 0),
     val airportMinutes: Long = 120,
     val delayMinutes: Long = 45,

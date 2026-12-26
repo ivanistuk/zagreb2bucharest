@@ -176,6 +176,36 @@ class PlannerTest {
     }
 
     @Test
+    fun `night is from 1 to 5 in the morning`() {
+        fun night(from: String, to: String, days: Long = 0) = bus(FRIDAY, from, to).let { it.copy(arrive = it.arrive.plusDays(days)) }.atNight
+        assertTrue(night("23:00", "01:01", 1) && night("04:59", "09:00") && night("02:00", "03:00") && night("22:00", "07:00", 1))
+        assertTrue(!night("23:00", "01:00", 1) && !night("05:00", "09:00") && !night("08:00", "20:00"))
+    }
+
+    @Test
+    fun `avoiding the night drops night rides, early flights and late arrivals, but not a night in a city`() = runTest {
+        val next = FRIDAY.plusDays(1)
+        val nightBus = bus(FRIDAY, "23:50", "04:50").let { it.copy(arrive = it.arrive.plusDays(1)) }
+        val rides = listOf(bus(FRIDAY, "07:30", "12:20"), nightBus)
+        val late = flight(FRIDAY, "22:30", "00:20").let { it.copy(arrive = it.arrive.plusDays(1)) } // in the city after 1:00
+        val flights = listOf(
+            flight(FRIDAY, "18:00", "19:30"), late, flight(next, "06:30", "08:00"), flight(next, "11:00", "12:30"),
+        )
+        suspend fun found(avoid: Boolean) = search(rides, flights, q = query { copy(maxNights = 1, avoidNight = avoid) }).trips
+            .map { "${it.legs[0].depart.toLocalTime()} ${it.legs[2].depart.toLocalTime()} ${it.nights}" }.toSet()
+        assertEquals(setOf("07:30 18:00 0", "07:30 11:00 1"), found(avoid = true))
+        assertTrue(found(avoid = false).containsAll(listOf("07:30 22:30 0", "07:30 06:30 1", "23:50 11:00 0")))
+    }
+
+    @Test
+    fun `night flights don't take the place of day flights`() = runTest {
+        val cheap = (1..5).map { flight(FRIDAY, "0$it:30", "06:30", price = 10.0) }
+        val q = query { copy(details = 1, avoidNight = true) }
+        assertEquals(1, search(listOf(bus(FRIDAY, "07:30", "12:20")), cheap + flight(FRIDAY, "18:00", "19:30"), q = q).trips.size)
+        assertTrue("night" in search(listOf(bus(FRIDAY, "07:30", "12:20")), cheap, q = q).notes.single())
+    }
+
+    @Test
     fun `a train all the way needs no flight`() = runTest {
         val trains = FakeTrains(listOf(BUCHAREST), listOf(train(MONDAY, "08:00", "12:00")))
         val trip = Planner(FakeGround(emptyList()), FakeFlights(emptyList()), FakeFares(), trains).search(query()).trips.single()

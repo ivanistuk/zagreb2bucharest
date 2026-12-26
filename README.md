@@ -29,6 +29,9 @@ Night trains may take longer than your longest ride. Trains come last in a searc
 Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 10 train searches per
 trip search, and assumes that trains run alike on all workdays and on both weekend days.
 
+**No night travel** leaves out trips that are on the move between 1:00 and 5:00 local time: buses, trains,
+flights and the way to or from an airport. Staying overnight in a city on the way is still fine.
+
 **Contact for trains:** Transitous requires each app to say how its author can be reached. The app sends the
 address after `contact=` in `android/gradle.properties` with every train search. It's set to this repository.
 If you build your own version, put your own web address there. Left empty, the app is built without trains.

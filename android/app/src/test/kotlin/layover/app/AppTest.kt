@@ -94,6 +94,7 @@ class FormTest {
     fun `no search without both cities`() {
         assertNull(Form(from = zagreb).toQuery(10f))
         assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(10f)?.origin?.name)
+        assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, avoidNight = it).toQuery(10f)?.avoidNight })
     }
 
     @Test
