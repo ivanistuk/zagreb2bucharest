@@ -17,6 +17,7 @@ import layover.DiskCache
 import layover.FlixBus
 import layover.Http
 import layover.Kiwi
+import layover.PRICES
 import layover.Planner
 import layover.Query
 import layover.Result
@@ -75,7 +76,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         // Android can end the app in the background. The answers are saved, so the same search is quick.
         if (saved[SEARCHING] ?: false) settings.form.fromToday().toQuery(settings)?.let { query ->
             wanted = saved[TRIP]
-            run(query)
+            run(query, reopening = true)
             query.periods.find { it.start.toString() == saved[PERIOD] }?.let(::open)
         }
     }
@@ -107,28 +108,43 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         run(settings.form.fromToday().toQuery(settings, pricesSince = Instant.now()) ?: return, before)
     }
 
-    /** [before] stays on screen during the search. */
-    private fun run(query: Query, before: Search.Done? = null) {
+    /** [before] stays on screen during the search. When [reopening], the periods that had been checked again are, too. */
+    private fun run(query: Query, before: Search.Done? = null, reopening: Boolean = false) {
         this.query = query
         saved[SEARCHING] = true
         search = before?.copy(refreshing = true) ?: Search.Running(Step.CITIES)
         job?.cancel()
         job = viewModelScope.launch {
             search = try {
-                val result = withContext(Dispatchers.Default) {
+                val whole = query.start..query.end
+                val current = if (before != null) query else query.copy(pricesSince = checkedAgain(query, whole) ?: query.pricesSince)
+                this@LayoverViewModel.query = current
+                val since = if (reopening) query.periods.mapNotNull { period -> checkedAgain(query, period)?.let { period to it } }.toMap() else emptyMap()
+                var result = withContext(Dispatchers.Default) {
                     planner.search(
-                        query,
+                        current,
                         onStep = { step -> launch(Dispatchers.Main) { if (search is Search.Running) search = Search.Running(step) } },
-                        onPartial = { found, next -> launch(Dispatchers.Main) { if (before == null && reopened(found)) search = Search.Done(found, next) } },
+                        onPartial = { all, next ->
+                            val found = all.without(all.outdated(since))
+                            launch(Dispatchers.Main) { if (before == null && reopened(found)) search = Search.Done(found, next) }
+                        },
                     )
                 }
                 if (before != null) {
+                    remember(query, whole, query.pricesSince)
                     // Those prices are older now.
                     closer = emptyMap()
                     period?.let(::look)
                 }
-                update(result, last = period == null)
-                Search.Done(result)
+                for (period in result.outdated(since)) {
+                    // The answers are saved, so this is quick.
+                    val newer = try { searchOnly(period, current, since.getValue(period)) } catch (_: SourceException) { continue }
+                    closer += period to Search.Done(newer)
+                    result = result.without(period)
+                }
+                val done = Search.Done(result)
+                update(done.with(closer, period).result, last = period == null || isSearched(period))
+                done
             } catch (e: SourceException) {
                 if (before == null) closePeriod()
                 val problem = "The prices couldn't be checked again. ${e.advice()}"
@@ -141,8 +157,26 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     fun open(period: Period) {
         this.period = period
         saved[PERIOD] = period.start.toString()
-        if (closer[period]?.let { it.finished && !it.failed } != true) look(period)
+        if (!isSearched(period)) look(period)
     }
+
+    private fun isSearched(period: Period?) = closer[period]?.let { it.finished && !it.failed } ?: false
+
+    /** Prices from before [since] are asked for again. */
+    private suspend fun searchOnly(period: Period, all: Query, since: Instant, onPartial: (Result, Step) -> Unit = { _, _ -> }): Result = withContext(Dispatchers.Default) {
+        planner.search(all.only(period).copy(now = Instant.now(), pricesSince = since), onPartial = { found, next -> launch(Dispatchers.Main) { onPartial(found, next) } })
+    }
+
+    /** When all prices of a [period] were last checked again. That's kept as long as the prices are, also for the next search. */
+    private suspend fun checkedAgain(query: Query, period: Period): Instant? =
+        withContext(Dispatchers.IO) { cache.get(query.key(period), PRICES)?.let { Instant.parse(it.text) } }
+
+    private suspend fun remember(query: Query, period: Period, time: Instant) {
+        withContext(Dispatchers.IO) { cache.put(query.key(period), time.toString(), PRICES) }
+    }
+
+    /** Names the prices of a [period], whatever else the search is about. */
+    private fun Query.key(period: Period) = "checked again ${origin.id} ${destination.id} ${period.start} ${period.endInclusive} $adults $cabinBag"
 
     /** With [refresh], all prices of the [period] are checked again. */
     private fun look(period: Period, refresh: Boolean = false) {
@@ -151,15 +185,15 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         looking?.cancel()
         looking = viewModelScope.launch {
             job?.join() // two searches at once would be too much for Kiwi
+            if (isSearched(period)) return@launch // by the main search, when reopening
             val all = query ?: return@launch
-            val now = Instant.now()
-            val query = all.only(period).copy(now = now, pricesSince = if (refresh) now else all.pricesSince)
+            val since = if (refresh) Instant.now() else checkedAgain(all, period)
+            // Then the main search has older prices for the same trips.
+            val newer = since != null && (search as? Search.Done)?.result?.outdated(mapOf(period to since))?.isNotEmpty() == true
             val done = try {
-                val result = withContext(Dispatchers.Default) {
-                    planner.search(query, onPartial = { found, next -> launch(Dispatchers.Main) { if (!refresh && reopened(found)) closer += period to Search.Done(found, next) } })
-                }
-                // The main search has older prices for the same trips.
-                if (refresh) (search as? Search.Done)?.let { search = it.copy(result = it.result.without(period)) }
+                val result = searchOnly(period, all, if (newer) since else all.pricesSince) { found, next -> if (!refresh && reopened(found)) closer += period to Search.Done(found, next) }
+                if (refresh) remember(all, period, since!!)
+                if (newer) (search as? Search.Done)?.let { search = it.copy(result = it.result.without(period)) }
                 update((search as? Search.Done)?.let { it.result.only(period) + result } ?: result, last = true)
                 Search.Done(result)
             } catch (e: SourceException) {

@@ -228,6 +228,20 @@ class FormatTest {
     }
 
     @Test
+    fun `trips make room for those of a weekend with newer prices`() {
+        fun trip(day: Int) = Trip(listOf(Leg(Mode.BUS, "Zagreb", "Budapest", at(day, 8), at(day, 13), 20.0)), 1)
+        val first = LocalDate.of(2027, 2, 5)..LocalDate.of(2027, 2, 7)
+        val second = LocalDate.of(2027, 2, 12)..LocalDate.of(2027, 2, 14)
+        val time = Instant.parse("2026-12-28T12:00:00Z")
+        val main = Result(listOf(trip(5), trip(12)), emptyList(), time..time.plusSeconds(3600))
+        // Only if they were checked again after the oldest price of the search.
+        val since = mapOf(first to time.plusSeconds(1), second to time)
+        assertEquals(setOf(first), main.outdated(since))
+        assertEquals(listOf(trip(12)), main.without(main.outdated(since)).trips)
+        assertEquals(emptySet(), main.copy(checked = null).outdated(since))
+    }
+
+    @Test
     fun `a trip is the same one after its price changes`() {
         val trip = Trip(listOf(TO_BANEASA), 1)
         assertEquals(trip.key(), Trip(listOf(TO_BANEASA.copy(fare = 90.0, url = "other")), 1).key())

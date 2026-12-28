@@ -1,5 +1,6 @@
 package layover.app
 
+import java.time.Instant
 import java.time.LocalDate
 import layover.Result
 import layover.Step
@@ -15,6 +16,11 @@ sealed interface Search {
     }
     data class Failed(val message: String) : Search
 }
+
+/** Those of the periods whose prices were checked again [since] the oldest ones here. */
+fun Result.outdated(since: Map<Period, Instant>): Set<Period> = since.filterValues { time -> checked?.let { it.start < time } ?: false }.keys
+
+fun Result.without(periods: Set<Period>): Result = periods.fold(this) { rest, period -> rest.without(period) }
 
 /** What to show of the search and of the [closer] searches of single periods: everything, or only one [period]. */
 fun Search.Done.with(closer: Map<Period, Search.Done>, period: Period?): Search.Done {

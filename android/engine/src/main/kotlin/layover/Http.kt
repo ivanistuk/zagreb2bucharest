@@ -45,7 +45,7 @@ open class TemporaryException(message: String, val tries: Int = 4) : SourceExcep
 class OfflineException : TemporaryException("no internet connection", tries = 2)
 
 /** How long a price is good enough to show again. Whatever is kept for longer isn't a price that the app shows. */
-internal val PRICES = 6.hours
+val PRICES = 6.hours
 
 /**
  * When the prices of one search were checked. Travels in the coroutine context, so the sources needn't know about it.
