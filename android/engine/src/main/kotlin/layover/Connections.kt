@@ -34,6 +34,8 @@ private val SINGLE_FLIGHTS = listOf("Ryanair", "Wizz Air", "easyJet")
 /** Whether the airline sells no tickets with a change. */
 val Segment.soldAlone: Boolean get() = SINGLE_FLIGHTS.any(carrier::startsWith)
 
+val Segment.isRyanair: Boolean get() = carrier.startsWith("Ryanair")
+
 /** Whether the flights of a leg from Kiwi could be booked one by one: there's time to change, and no airline sells them together. */
 internal fun splits(offer: Leg, q: Query): Boolean = offer.segments.size > 1 && offer.tickets.isEmpty() && offer.segments.all { it.soldAlone } &&
     offer.segments.zipWithNext().all { (a, b) -> a.to == b.from && canChange(a.arrive, b.depart, q) }

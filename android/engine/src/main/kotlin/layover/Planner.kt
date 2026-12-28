@@ -145,14 +145,14 @@ class Planner(
         // One after the other: Kiwi refuses searches that come too quickly.
         val kiwi = buildList {
             if (halves != null && straight) {
-                val offers = oneByOne(notes.orEmpty(NO_FLIGHTS) { flights.withOneChange(home, away, q) }, q, notes)
+                val offers = atOwnFares(notes.orEmpty(NO_FLIGHTS) { flights.withOneChange(home, away, q) }, q)
                 val (there, onward) = halves.await()
                 val joined = pairs(there, onward, 0..0, q).map { (a, b) -> booked(listOf(a, b)) }
                 addAll((offers + joined).distinctBy { it.flights }.map { Candidate(it) })
             }
-            addAll(notes.orEmpty(NO_FLIGHTS) { flights.direct(first.map { it.airport }, away, q, varyOrigins = true) }
+            addAll(atOwnFares(notes.orEmpty(NO_FLIGHTS) { flights.direct(first.map { it.airport }, away, q, varyOrigins = true) }, q)
                 .mapNotNull { leg -> firsts[leg.from]?.let { Candidate(leg, rideFirst = it) } })
-            addAll(notes.orEmpty(NO_FLIGHTS) { flights.direct(home, last.map { it.airport }, q, varyOrigins = false) }
+            addAll(atOwnFares(notes.orEmpty(NO_FLIGHTS) { flights.direct(home, last.map { it.airport }, q, varyOrigins = false) }, q)
                 .mapNotNull { leg -> lasts[leg.to]?.let { Candidate(leg, rideLast = it) } })
         }
         kiwi + ryanair.awaitAll().flatten()
@@ -169,9 +169,9 @@ class Planner(
         val (farFirst, nearFirst) = first.filter { it.airport !in covered }.partition { it.overnight }
         val (farLast, nearLast) = last.filter { it.airport !in covered }.partition { it.overnight }
         // Night trains reach many big airports. Searching each of them would be too much, so one search covers them all.
-        val far = notes.orEmpty(NO_FLIGHTS) { flights.cheapest(farFirst.map { it.airport }, away, q) }
+        val far = atOwnFares(notes.orEmpty(NO_FLIGHTS) { flights.cheapest(farFirst.map { it.airport }, away, q) }, q)
             .mapNotNull { leg -> firsts[leg.from]?.let { Candidate(leg, rideFirst = it) } } +
-            notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, farLast.map { it.airport }, q) }
+            atOwnFares(notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, farLast.map { it.airport }, q) }, q)
                 .mapNotNull { leg -> lasts[leg.to]?.let { Candidate(leg, rideLast = it) } }
         return onRails(known, first, last) + far + candidates(q, home, away, nearFirst, nearLast, notes)
     }
@@ -200,7 +200,7 @@ class Planner(
             notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, to.take(MOST_HUBS), q, changes = 1) } +
             notes.orEmpty(NO_FLIGHTS) { flights.cheapest(from.take(MOST_HUBS), to.take(MOST_HUBS), q) }
         // Kiwi may answer with an airport that nobody asked for, and with direct flights that are known already.
-        (oneByOne(found, q, notes) + ryanair.awaitAll().flatten())
+        (atOwnFares(found, q) + ryanair.awaitAll().flatten())
             .filter { leg -> (leg.from in firsts || home.any { it.iata == leg.from }) && (leg.to in lasts || away.any { it.iata == leg.to }) }
             .map { Candidate(it, firsts[it.from], lasts[it.to]) }.filter { it.hubs.size == 2 || it.flight.changes > 0 }
     }
@@ -219,13 +219,30 @@ class Planner(
         flights(home, between) to onward.await()
     }
 
-    /** The same flights, booked one by one where that's known to be cheaper. */
-    private suspend fun oneByOne(offers: List<Leg>, q: Query, notes: Notes): List<Leg> = coroutineScope {
-        val hops = offers.filter { it.changes > 0 }.flatMap { it.segments }.map { it.from to it.to }.distinct()
-        val singles = hops.map { (from, to) ->
-            async { notes.orEmpty(NO_RYANAIR) { fares.cheapestPerDay(Airports[from] ?: return@orEmpty emptyList(), Airports[to] ?: return@orEmpty emptyList(), q) } }
-        }.awaitAll().flatten()
-        offers.map { separately(it, singles, q) }
+    /** The same flights at Ryanair's own fares, several of them booked one by one, where that's cheaper than on Kiwi. */
+    private suspend fun atOwnFares(offers: List<Leg>, q: Query): List<Leg> = coroutineScope {
+        offers.map { offer ->
+            async {
+                when {
+                    !offer.segments.all { it.isRyanair } -> offer
+                    offer.segments.size == 1 -> ownFare(offer.segments[0], q)?.takeIf { it.fare <= offer.fare } ?: offer
+                    splits(offer, q) -> separately(offer, offer.segments.mapNotNull { ownFare(it, q) }, q)
+                    else -> offer
+                }
+            }
+        }.awaitAll()
+    }
+
+    /** What Ryanair itself asks for a flight. It lists the cheapest one of each day, and any other has to be asked for. */
+    private suspend fun ownFare(flight: Segment, q: Query): Leg? {
+        if (!flight.isRyanair) return null
+        val from = Airports[flight.from] ?: return null
+        val to = Airports[flight.to] ?: return null
+        return try {
+            fares.cheapestPerDay(from, to, q).find { it.depart.toInstant() == flight.depart.toInstant() } ?: fares.flightAt(from, to, flight.depart, q)
+        } catch (_: SourceException) {
+            null
+        }?.copy(number = flight.number, segments = listOf(flight))
     }
 
     /** Two flights with a night or more in the city between them. */
@@ -267,8 +284,7 @@ class Planner(
                 val to = Airports[s.to] ?: return@flatMap emptyList()
                 val day = s.depart.toLocalDate()
                 try {
-                    fares.cheapestPerDay(from, to, q).filter { it.depart.toInstant() == s.depart.toInstant() }
-                        .ifEmpty { flights.cheapest(listOf(from), listOf(to), q.copy(start = day, end = day)) }
+                    ownFare(s, q)?.let(::listOf) ?: flights.cheapest(listOf(from), listOf(to), q.copy(start = day, end = day))
                 } catch (_: SourceException) {
                     emptyList()
                 }

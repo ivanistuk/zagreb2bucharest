@@ -12,6 +12,7 @@ import layover.Mode
 import layover.OfflineException
 import layover.SourceException
 import layover.Trip
+import layover.WizzClub
 import layover.price
 import layover.soldAlone
 
@@ -186,6 +187,17 @@ fun Trip.bookingText(club: Boolean): String? {
     val together = flight.together?.let { price(club) - flight.price(adults, club) + it.fare }
     return "${flight.tickets.size} flight tickets" + if (together == null) "" else ", or ${if (estimated) "about " else ""}${euros(together)} with one Kiwi booking"
 }
+
+/** "Includes €20 club discount", or null when there's none. */
+fun Trip.discountText(club: Boolean): String? {
+    val saved = if (club) legs.sumOf { WizzClub.discount(it, adults) } else 0.0
+    return if (saved > 0) "Includes ${euros(saved)} club discount" + if (legs.any { WizzClub.unsure(it, adults) }) ", which may not apply" else "" else null
+}
+
+/** Why the club discount may not apply, or null when that's not in doubt. */
+fun Leg.discountNote(club: Boolean, adults: Int): String? =
+    if (club && WizzClub.unsure(this, adults)) "The club discount needs a Wizz Air fare of at least €29.99 per person. Kiwi's price is only just above that, " +
+        "and Wizz Air's own may be lower. Check it on Wizz Air's site before you count on the discount." else null
 
 /** Wizz Air's own booking page. The club discount only counts there, not on Kiwi. */
 fun Leg.wizzUrl(adults: Int): String =

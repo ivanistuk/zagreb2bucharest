@@ -111,6 +111,7 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
                 listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary,
             )
+            leg.discountNote(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

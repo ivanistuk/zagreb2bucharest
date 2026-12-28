@@ -60,7 +60,12 @@ private class FakeFlights(val legs: List<Leg>, val error: SourceException? = nul
     override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = cheapest(from, to, q, 1)
 }
 
-private class FakeFares(val legs: List<Leg> = emptyList()) : FareFinder {
+private class FakeFares(val legs: List<Leg> = emptyList(), val others: List<Leg> = emptyList()) : FareFinder {
+    val asked = mutableListOf<String>()
+    override suspend fun flightAt(from: Airport, to: Airport, depart: ZonedDateTime, q: Query): Leg? {
+        asked += "${from.iata}-${to.iata} ${depart.toLocalTime()}"
+        return others.find { it.from == from.iata && it.to == to.iata && it.depart == depart }
+    }
     override suspend fun lowest(from: Airport, q: Query) = legs.filter { it.from == from.iata }.groupBy { it.to }.mapValues { (_, all) -> all.minOf { it.fare } }
     override suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query) =
         legs.filter { it.from == from.iata && it.to == to.iata }
@@ -405,6 +410,33 @@ class PlannerTest {
     }
 
     @Test
+    fun `Ryanair flights get Ryanair's own price, even if they aren't the cheapest of the day`() = runTest {
+        fun kiwi(start: String, end: String, price: Double, carrier: String = "Ryanair") =
+            single("BUD", "OTP", FRIDAY, start, end, price, carrier).let { it.copy(url = "kiwi", number = "FR2", segments = it.segments.map { s -> s.copy(number = "FR2") }) }
+        val cheapest = single("BUD", "OTP", FRIDAY, "17:00", "18:30", 20.0)
+        val later = single("BUD", "OTP", FRIDAY, "19:00", "20:30", 26.0)
+        val fares = FakeFares(listOf(cheapest), listOf(later, single("BUD", "OTP", FRIDAY, "21:00", "22:30", 40.0)))
+        val offers = listOf(kiwi("17:00", "18:30", 24.0), kiwi("19:00", "20:30", 31.0), kiwi("21:00", "22:30", 35.0), kiwi("18:00", "19:30", 33.0), kiwi("20:00", "21:30", 30.0, "Wizz Air"))
+        val trips = Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), FakeFlights(offers), fares).search(query { copy(details = 20) }).trips
+        assertEquals(
+            listOf("17:00 20.0 FR2 ", "18:00 33.0 FR2 kiwi", "19:00 26.0 FR2 ", "20:00 30.0 FR2 kiwi", "21:00 35.0 FR2 kiwi"), // unless Kiwi is cheaper, or has the only price
+            trips.map { t -> t.legs.single { it.mode == Mode.FLIGHT } }.sortedBy { it.depart }.map { "${it.depart.toLocalTime()} ${it.fare} ${it.number} ${it.url}" },
+        )
+        // Only for its own flights, and not for those that are known already.
+        assertEquals(setOf("BUD-OTP 18:00", "BUD-OTP 19:00", "BUD-OTP 21:00"), fares.asked.toSet())
+    }
+
+    @Test
+    fun `a Ryanair flight that isn't the cheapest of the day can be booked by itself, too`() = runTest {
+        val first = single("ZAG", "BGY", FRIDAY, "11:05", "12:20", 45.0)
+        val second = single("BGY", "OTP", FRIDAY, "16:00", "18:10", 52.0)
+        val offer = booked(listOf(first, second)).copy(fare = 133.0, url = "kiwi", tickets = emptyList())
+        val fares = FakeFares(listOf(first, single("BGY", "OTP", FRIDAY, "10:45", "13:55", 51.0)), listOf(second))
+        val leg = Planner(FakeGround(emptyList()), FakeFlights(listOf(offer)), fares).search(query()).trips.single().legs.single { it.mode == Mode.FLIGHT }
+        assertEquals(Triple(97.0, Offer(133.0, "kiwi"), listOf(45.0, 52.0)), Triple(leg.fare, leg.together, leg.tickets.map { it.fare }))
+    }
+
+    @Test
     fun `flights that Kiwi doesn't list are joined, and Kiwi is asked for its price`() = runTest {
         val fares = listOf(
             single("ZAG", "BGY", FRIDAY, "11:05", "12:20", 45.0), single("BGY", "OTP", FRIDAY, "16:00", "18:10", 48.0),
@@ -572,6 +604,16 @@ class WizzClubTest {
     @Test
     fun `not with a cabin bag, because the fare without it isn't known`() =
         assertEquals(64.52, flight(FRIDAY, "10:10", "12:30", 64.52).copy(cabinBag = true).price(1, true))
+
+    @Test
+    fun `just above the limit, Wizz Air's own fare may be too low for the discount`() {
+        fun unsure(fare: Double, adults: Int = 1, carrier: String = "Wizz Air") = WizzClub.unsure(flight(FRIDAY, "10:10", "12:30", fare, carrier), adults)
+        assertEquals(listOf(false, true, true, false), listOf(29.0, 30.0, 34.5, 35.0).map { unsure(it) })
+        assertEquals(listOf(true, false), listOf(65.0, 78.0).map { unsure(it, adults = 2) })
+        assertFalse(unsure(32.0, carrier = "Ryanair"))
+        val both = booked(listOf(single("ZAG", "FCO", FRIDAY, "08:00", "09:30", 40.0), single("FCO", "OTP", FRIDAY, "14:00", "16:00", 32.0, "Wizz Air Malta")))
+        assertTrue(WizzClub.unsure(both, 1))
+    }
 
     @Test
     fun `the discount can change which trip is best`() {

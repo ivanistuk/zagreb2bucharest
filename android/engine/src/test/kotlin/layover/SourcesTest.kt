@@ -205,8 +205,26 @@ class OtherSourcesTest {
     }
 
     @Test
+    fun `Ryanair has a price for any flight, by the time it leaves`() = runBlocking {
+        var asked: HttpUrl? = null
+        fun fare(time: String, price: Double) = """{"outbound":{"departureDate":"2027-02-04T$time:00","arrivalDate":"2027-02-04T19:10:00","price":{"value":$price},"flightNumber":"FR2287"}}"""
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            asked = chain.request().url
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body("""{"fares":[${fare("16:00", 25.99)}]}""".toResponseBody("application/json".toMediaType())).build()
+        }).build()
+        val ryanair = Ryanair(Http(DiskCache(null), client))
+        suspend fun at(hour: Int) = ryanair.flightAt(Airports["BGY"]!!, Airports["OTP"]!!, LocalDate.of(2027, 2, 4).atTime(hour, 0).atZone(Airports["BGY"]!!.zone), Query(ZAG, BUH, START, START.plusDays(9), adults = 2))
+        assertEquals(51.98, at(16)!!.fare, 1e-9)
+        assertEquals(listOf("BGY", "OTP", "2027-02-04", "2027-02-04", "16:00", "16:00"), listOf("departureAirportIataCode", "arrivalAirportIataCode",
+            "outboundDepartureDateFrom", "outboundDepartureDateTo", "outboundDepartureTimeFrom", "outboundDepartureTimeTo").map { asked!!.queryParameter(it) })
+        assertNull(at(9)) // not the flight that was asked for
+    }
+
+    @Test
     fun `Ryanair's own fares never include a cabin bag, so they are left out`() = runBlocking {
         val ryanair = Ryanair(http { _, _ -> error("Nothing to ask") })
+        assertNull(ryanair.flightAt(Airports["VIE"]!!, Airports["OTP"]!!, START.atTime(9, 0).atZone(ZAG.zone), Query(ZAG, BUH, START, START, cabinBag = true)))
         assertEquals(emptyList(), ryanair.cheapestPerDay(Airports["VIE"]!!, Airports["OTP"]!!, Query(ZAG, BUH, START, START, cabinBag = true)))
     }
 

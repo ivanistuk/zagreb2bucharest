@@ -109,11 +109,17 @@ object WizzClub {
     const val DISCOUNT = 10.0
     const val FARE_FROM = 29.99
     const val PEOPLE = 2
+    const val KIWI_FEE = 5.0 // about what it adds to a flight from EUR 25 to 35, as measured with Ryanair in December 2026
 
     /** None with a cabin bag: Wizz Air sells it on top, and how much of the price is the fare isn't known. */
     fun discount(leg: Leg, adults: Int): Double =
         if (leg.tickets.isNotEmpty()) leg.tickets.sumOf { discount(it, adults) }
         else if (leg.isWizz && !leg.cabinBag && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
+
+    /** Whether a [discount] was counted that Wizz Air may not give, because its own fare can be a few euros lower than Kiwi's. */
+    fun unsure(leg: Leg, adults: Int): Boolean =
+        if (leg.tickets.isNotEmpty()) leg.tickets.any { unsure(it, adults) }
+        else discount(leg, adults) > 0 && leg.fare / adults < FARE_FROM + KIWI_FEE
 }
 
 fun Leg.price(adults: Int, wizzClub: Boolean): Double =

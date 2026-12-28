@@ -5,6 +5,7 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -55,10 +56,14 @@ interface FareFinder {
     suspend fun lowest(from: Airport, q: Query): Map<String, Double>
 
     suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query): List<Leg>
+
+    /** The flight that leaves at this very time, or null if it has no fare. */
+    suspend fun flightAt(from: Airport, to: Airport, depart: ZonedDateTime, q: Query): Leg?
 }
 
 private val DAY_FIRST: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 private val DOTTED: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 internal fun JsonElement?.obj(): JsonObject? = this as? JsonObject
 internal fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content
@@ -274,7 +279,7 @@ class Kiwi(private val http: Http) : FlightSource {
     }
 }
 
-/** Ryanair's own fare finder: sometimes a little cheaper than Kiwi, but only without bags. Undocumented, so it can change. */
+/** Ryanair's own fare finder: a few euros cheaper than Kiwi, but only without bags. Undocumented, so it can change. */
 class Ryanair(private val http: Http) : FareFinder {
 
     override suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query): List<Leg> {
@@ -298,6 +303,19 @@ class Ryanair(private val http: Http) : FareFinder {
                 it.getValue("arrivalAirport").jsonObject.text("iataCode") to (it["price"].obj()?.number("value") ?: 0.0)
             }
         }
+
+    override suspend fun flightAt(from: Airport, to: Airport, depart: ZonedDateTime, q: Query): Leg? {
+        if (q.cabinBag) return null
+        val day = depart.toLocalDate().toString()
+        val time = depart.format(TIME)
+        return http.get(API, mapOf(
+            "departureAirportIataCode" to from.iata, "arrivalAirportIataCode" to to.iata, "currency" to "EUR",
+            "outboundDepartureDateFrom" to day, "outboundDepartureDateTo" to day,
+            "outboundDepartureTimeFrom" to time, "outboundDepartureTimeTo" to time), 6.hours) { body ->
+            Json.parseToJsonElement(body).jsonObject.list("fares").mapNotNull { leg(it.jsonObject.getValue("outbound").jsonObject, from, to, q.adults) }
+                .find { it.depart.toInstant() == depart.toInstant() }
+        }
+    }
 
     private fun leg(fare: JsonObject, from: Airport, to: Airport, adults: Int): Leg? {
         fun flag(key: String) = (fare[key] as? JsonPrimitive)?.booleanOrNull == true

@@ -179,6 +179,14 @@ class FormatTest {
     }
 
     @Test
+    fun `a club discount that may not apply says so`() {
+        fun trip(fare: Double) = Trip(listOf(TO_BANEASA.copy(fare = fare)), 2)
+        assertEquals(listOf(null, "Includes €20 club discount, which may not apply", "Includes €20 club discount"), listOf(50.0, 64.0, 78.0).map { trip(it).discountText(true) })
+        assertEquals(listOf(false, true, false), listOf(50.0, 64.0, 78.0).map { trip(it).legs[0].discountNote(true, 2) != null })
+        assertEquals(null to null, trip(64.0).let { it.discountText(false) to it.legs[0].discountNote(false, 2) })
+    }
+
+    @Test
     fun `the Wizz Air link holds route, date and people`() {
         assertEquals("https://www.wizzair.com/en-gb/booking/select-flight/BUD/BBU/2027-02-02/null/2/0/0/null", TO_BANEASA.wizzUrl(2))
     }

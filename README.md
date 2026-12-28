@@ -4,7 +4,8 @@ Finds cheap one-way trips that combine a bus or train with a flight from another
 such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
-tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways and separate flight tickets are only in the app.
+tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
+separate flight tickets and Ryanair's own price for every one of its flights are only in the app.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -21,9 +22,14 @@ Google plans to restrict apps from unregistered developers worldwide in 2027. In
 (`adb install`) stays possible, and there's a one-time "advanced flow" on the phone or a free account for
 up to 20 devices. See [Google's guide](https://developer.android.com/developer-verification/guides).
 
-**Wizz Discount Club** (Standard) takes €10 off non-stop Wizz Air fares from €29.99, for up to two people.
-You only get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first: the
-app reads Wizz fares from Kiwi, and Wizz decides on its own fare whether the discount applies.
+**Wizz Discount Club** (Standard) takes €10 off non-stop Wizz Air fares from €29.99, for up to two people. You only
+get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first: the app reads Wizz fares from
+Kiwi, and Wizz decides on its own fare whether the discount applies. That fare may be lower: Kiwi added about €5 per
+person to 70 Ryanair flights in December 2026. So up to €35, the app says that the discount may not apply.
+
+**Ryanair's prices** come from its own fare finder, not from Kiwi. It lists the cheapest flight of each day, and the app
+asks for the price of any other one that Kiwi names. The fare is for one adult, so if there's only one seat left at that
+price, two people pay more than the app says.
 
 **Trains** have real times, but most have no price, so the app guesses one and writes "about".
 
@@ -49,10 +55,10 @@ plenty of trips by then, it only tries the longer ways most likely to be cheaper
 
 **Separate flight tickets:** for flights with a change, Kiwi adds a fee of about €20 per person (seen in December
 2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
-own fares, and for the few trips where it matters, Kiwi's price for each single flight. It only does this if there are
-at least 2 h 45 min to change at the same airport. You collect your bags and check in again. If you miss the second
-flight, you pay for a new one yourself, and Kiwi only pays if you buy its protection too. If you allow nights on the
-way, the app also tries one or more in the city between two Ryanair flights.
+own fares, and for the few trips with other airlines where it matters, Kiwi's price for each single flight. It only
+does this if there are at least 2 h 45 min to change at the same airport. You collect your bags and check in again. If
+you miss the second flight, you pay for a new one yourself, and Kiwi only pays if you buy its protection too. If you
+allow nights on the way, the app also tries one or more in the city between two Ryanair flights.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such
