@@ -1,0 +1,174 @@
+name,country,lat,lon,also
+Gyumri,AM,40.7931,43.8464,
+Yerevan,AM,40.1776,44.5126,
+Baku,AZ,40.3777,49.8920,
+Gabala,AZ,40.9814,47.8458,Qabala
+Ganja,AZ,40.6816,46.3613,
+Nakhchivan,AZ,39.2089,45.4122,Naxçıvan
+Larnaca,CY,34.9221,33.6279,Cyprus/Larnaka
+Nicosia,CY,35.1728,33.3540,Cyprus/Lefkosia
+Paphos,CY,34.7768,32.4245,Cyprus/Pafos
+Esbjerg,DK,55.4703,8.4519,
+"Rønne, Bornholm",DK,55.1009,14.7066,
+Abu Simbel,EG,22.3457,31.6162,
+Alexandria,EG,31.2018,29.9158,
+Assiut,EG,27.1810,31.1837,Asyut
+Aswan,EG,24.0908,32.8994,
+Cairo,EG,30.0626,31.2497,
+Hurghada,EG,27.2574,33.8129,
+Luxor,EG,25.6989,32.6421,
+Mersa Matruh,EG,31.3529,27.2372,Marsa Matruh
+Port Said,EG,31.2653,32.3019,
+Sharm el-Sheikh,EG,27.9158,34.3299,
+Sohag,EG,26.5570,31.6948,
+"Arrecife, Lanzarote",ES,28.9630,-13.5477,Canary Islands
+Las Palmas de Gran Canaria,ES,28.1018,-15.4157,Canary Islands
+"Mahón, Menorca",ES,39.8885,4.2658,Maó/Minorca/Balearic Islands
+Melilla,ES,35.2937,-2.9383,
+Palma de Mallorca,ES,39.5694,2.6502,Majorca/Balearic Islands
+"Playa de las Américas, Tenerife",ES,28.0640,-16.7301,Canary Islands/Los Cristianos/Costa Adeje
+"Puerto del Rosario, Fuerteventura",ES,28.5004,-13.8627,Canary Islands
+Santa Cruz de La Palma,ES,28.6835,-17.7642,Canary Islands
+Santa Cruz de Tenerife,ES,28.4682,-16.2546,Canary Islands
+"Valverde, El Hierro",ES,27.8063,-17.9158,Canary Islands
+Kajaani,FI,64.2273,27.7285,
+Kokkola,FI,63.8385,23.1307,
+Lappeenranta,FI,61.0587,28.1887,
+"Mariehamn, Åland",FI,60.0973,19.9348,
+Savonlinna,FI,61.8699,28.8800,
+Tampere,FI,61.4991,23.7871,
+Tórshavn,FO,62.0097,-6.7716,Faroe Islands
+"Ajaccio, Corsica",FR,41.9189,8.7381,Corse
+"Bastia, Corsica",FR,42.7022,9.4512,Corse
+Bergerac,FR,44.8516,0.4817,
+"Calvi, Corsica",FR,42.5660,8.7571,Corse
+Castres,FR,43.6053,2.2409,
+"Porto-Vecchio, Corsica",FR,41.5910,9.2795,Corse/Figari
+Rodez,FR,44.3526,2.5734,
+Ayr,GB,55.4627,-4.6339,Prestwick
+Barra,GB,56.9804,-7.4573,Hebrides
+Benbecula,GB,57.4474,-7.3427,Hebrides
+Campbeltown,GB,55.4258,-5.6076,
+Derry,GB,54.9981,-7.3093,Londonderry
+Hull,GB,53.7446,-0.3352,Kingston upon Hull
+Isle of Islay,GB,55.7853,-6.2389,Hebrides
+"Kirkwall, Orkney",GB,58.9848,-2.9587,
+"Lerwick, Shetland",GB,60.1534,-1.1443,
+Southend-on-Sea,GB,51.5378,0.7143,
+"Stornoway, Isle of Lewis",GB,58.2092,-6.3865,Hebrides
+Wick,GB,58.4391,-3.0942,
+Batumi,GE,41.6408,41.6306,
+Kutaisi,GE,42.2679,42.6946,
+Tbilisi,GE,41.6914,44.8341,
+Alexandroupoli,GR,40.8499,25.8764,
+"Argostoli, Kefalonia",GR,38.1811,20.4890,Cephalonia
+"Chania, Crete",GR,35.5112,24.0292,Hania/Kreta
+Chios,GR,38.3687,26.1372,
+"Fira, Santorini",GR,36.4211,25.4309,Thira
+"Heraklion, Crete",GR,35.3279,25.1434,Iraklion/Kreta
+Ioannina,GR,39.6634,20.8519,
+Kalamata,GR,37.0391,22.1126,
+Karpathos,GR,35.5070,27.2132,
+Kos,GR,36.8929,27.2877,
+Kozani,GR,40.2993,21.7898,
+Mykonos,GR,37.4453,25.3287,
+"Mytilene, Lesbos",GR,39.1077,26.5553,Mytilini/Lesvos
+Patras,GR,38.2462,21.7351,Patra
+Preveza,GR,38.9562,20.7505,Lefkada
+"Pythagoreio, Samos",GR,37.6910,26.9434,
+Rhodes,GR,36.4356,28.2220,Rodos
+"Sitia, Crete",GR,35.2078,26.1047,Kreta
+Skiathos,GR,39.1623,23.4909,
+Hévíz,HU,46.7903,17.1841,Balaton/Keszthely
+Pécs,HU,46.0762,18.2281,
+"Charlestown, Mayo",IE,53.9642,-8.7942,Knock
+"Gweedore, Donegal",IE,55.0503,-8.2319,
+Eilat,IL,29.5581,34.9482,
+Haifa,IL,32.8130,34.9993,
+Tel Aviv,IL,32.0809,34.7806,
+Akureyri,IS,65.6835,-18.0878,
+Egilsstaðir,IS,65.2669,-14.3948,
+Höfn,IS,64.2539,-15.2121,
+Ísafjörður,IS,66.0747,-23.1350,
+"Alghero, Sardinia",IT,40.5597,8.3195,Sardegna
+"Cagliari, Sardinia",IT,39.2305,9.1192,Sardegna
+Lampedusa,IT,35.5014,12.6096,
+"Olbia, Sardinia",IT,40.9234,9.4980,Sardegna
+Pantelleria,IT,36.8284,11.9461,
+"Portoferraio, Elba",IT,42.8123,10.3130,
+"Saint Helier, Jersey",JE,49.1880,-2.1049,St Helier
+Agadir,MA,30.4202,-9.5982,
+Al Hoceima,MA,35.2516,-3.9372,
+Beni Mellal,MA,32.3372,-6.3498,
+Bouarfa,MA,32.5338,-1.9621,
+Casablanca,MA,33.5883,-7.6114,
+Errachidia,MA,31.9314,-4.4266,
+Essaouira,MA,31.5125,-9.7700,
+Fez,MA,34.0331,-5.0003,Fes
+Marrakesh,MA,31.6342,-7.9999,Marrakech
+Nador,MA,35.1681,-2.9335,
+Ouarzazate,MA,30.9189,-6.8934,
+Oujda,MA,34.6814,-1.9086,
+Rabat,MA,34.0132,-6.8326,
+Tan-Tan,MA,28.4380,-11.1032,
+Tangier,MA,35.7673,-5.7998,Tanger
+Tetouan,MA,35.5784,-5.3684,
+Zagora,MA,30.3324,-5.8384,
+"Valletta, Malta",MT,35.8997,14.5148,
+Alta,NO,69.9689,23.2717,
+Andenes,NO,69.3143,16.1194,
+Bodø,NO,67.2827,14.3751,
+Brekstad,NO,63.6870,9.6654,Ørland
+Brønnøysund,NO,65.4749,12.2128,
+Florø,NO,61.5996,5.0328,
+Hammerfest,NO,70.6631,23.6809,
+Harstad,NO,68.7983,16.5417,Evenes
+Honningsvåg,NO,70.9821,25.9704,Nordkapp
+Kirkenes,NO,69.7271,30.0458,
+Kristiansund,NO,63.1105,7.7279,
+Lakselv,NO,70.0513,24.9718,
+"Leknes, Lofoten",NO,68.1475,13.6115,
+"Longyearbyen, Svalbard",NO,78.2233,15.6469,Spitsbergen
+Mehamn,NO,71.0414,27.8513,
+Mo i Rana,NO,66.3128,14.1428,
+Moen,NO,69.1304,18.6123,Bardufoss
+Molde,NO,62.7375,7.1591,
+Mosjøen,NO,65.8360,13.1908,
+Røros,NO,62.5747,11.3842,
+Rørvik,NO,64.8620,11.2373,
+Sandnessjøen,NO,66.0217,12.6316,
+Stokmarknes,NO,68.5646,14.9108,
+Storslett,NO,69.7678,21.0247,Sørkjosen
+"Svolvær, Lofoten",NO,68.2342,14.5683,
+Trondheim,NO,63.4305,10.3951,
+Vardø,NO,70.3705,31.1107,
+Volda,NO,62.1460,6.0711,Ørsta
+Ålesund,NO,62.4723,6.1549,
+"Angra do Heroísmo, Terceira",PT,38.6539,-27.2184,Azores/Praia da Vitória
+"Funchal, Madeira",PT,32.6657,-16.9255,
+Ponta Delgada,PT,37.7395,-25.6687,Azores/São Miguel
+Santa Cruz da Graciosa,PT,39.0858,-28.0058,Azores
+Santa Cruz das Flores,PT,39.4578,-31.1299,Azores
+"Vila Baleira, Porto Santo",PT,33.0592,-16.3337,Madeira
+Arvidsjaur,SE,65.5903,19.1668,
+Gällivare,SE,67.1339,20.6528,
+Kiruna,SE,67.8557,20.2251,
+Luleå,SE,65.5841,22.1547,
+Lycksele,SE,64.5954,18.6735,
+Skellefteå,SE,64.7507,20.9528,
+Torsby,SE,60.1353,13.0082,
+Trollhättan,SE,58.2837,12.2886,
+Vilhelmina,SE,64.6242,16.6560,
+"Visby, Gotland",SE,57.6409,18.2960,
+Östersund,SE,63.1792,14.6357,
+"Houmt Souk, Djerba",TN,33.8758,10.8575,Jerba
+Monastir,TN,35.7780,10.8262,
+Sfax,TN,34.7406,10.7603,
+Sousse,TN,35.8254,10.6370,
+Tabarka,TN,36.9544,8.7580,
+Tozeur,TN,33.9197,8.1335,
+Tunis,TN,36.8190,10.1658,
+Cizre,TR,37.3302,42.1848,Şırnak
+Yüksekova,TR,37.5736,44.2872,Hakkâri
+Çorlu,TR,41.1607,27.8009,
+Pristina,XK,42.6727,21.1669,Prishtina

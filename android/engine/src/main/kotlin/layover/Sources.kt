@@ -63,17 +63,20 @@ internal fun JsonObject.list(key: String): JsonArray = this[key] as? JsonArray ?
 /** FlixBus buses. These endpoints power flixbus.com but are undocumented, so they can change. */
 class FlixBus(private val http: Http) : GroundSource {
 
-    override suspend fun findCities(text: String): List<City> =
-        http.get("$API/search/autocomplete/cities", mapOf(
+    override suspend fun findCities(text: String): List<City> {
+        val found = http.get("$API/search/autocomplete/cities", mapOf(
             "q" to text, "lang" to "en", "country" to "en", "flixbus_cities_only" to "false"), 30.days) { body ->
             Json.parseToJsonElement(body).jsonArray.map { it.jsonObject }.map { c ->
                 val (lat, lon) = position(c)
                 City(c.text("id"), c.text("name"), c.text("country").uppercase(), lat, lon)
             }
         }
+        return MoreCities.addTo(found, text)
+    }
 
     override suspend fun reachable(city: City): List<City> =
-        http.get("$API/cms/cities/${city.id}/reachable", mapOf(
+        if (city in MoreCities) emptyList() // FlixBus doesn't know them
+        else http.get("$API/cms/cities/${city.id}/reachable", mapOf(
             "language" to "en-gl", "country" to "EN", "limit" to "3000"), 7.days) { body ->
             Json.parseToJsonElement(body).jsonObject.list("result").map { it.jsonObject }.mapNotNull { c ->
                 val minutes = (c["min_duration"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 } ?: return@mapNotNull null

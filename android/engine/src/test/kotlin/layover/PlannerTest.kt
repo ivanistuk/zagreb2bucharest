@@ -10,6 +10,7 @@ import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
@@ -364,8 +365,20 @@ class WizzClubTest {
 class GeoTest {
     @Test
     fun `every airport has a time zone`() {
-        assertEquals(567, Airports.all.size)
+        assertEquals(578, Airports.all.size)
         Airports.all.values.forEach { assertNotNull(it.zone) }
         assertEquals("Orio al Serio (BG)", Airports["BGY"]?.city)
+    }
+
+    @Test
+    fun `every city FlixBus doesn't know has an airport of its own`() {
+        val cities = ('a'..'z').flatMap { MoreCities.addTo(emptyList(), "$it") }.distinct()
+        assertEquals(173, cities.size)
+        assertEquals(173, cities.distinctBy { it.id }.size)
+        for (city in cities) {
+            assertTrue(city in MoreCities && city.country in Airports.zones, city.name)
+            assertTrue(Airports.near(city.lat, city.lon, 45.0).any { it.first.country == city.country }, city.name)
+        }
+        assertFalse(ZAGREB in MoreCities)
     }
 }

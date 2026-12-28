@@ -4,7 +4,7 @@ Finds cheap one-way trips that combine a bus or train with a flight from another
 such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a command-line tool without
-trains and cabin bag prices.
+trains, cabin bag prices and the extra cities.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -45,6 +45,10 @@ flights and the way to or from an airport. Staying overnight in a city on the wa
 **Cabin bag** adds one for each adult to the flight prices. They come from Kiwi, so Ryanair's own fares, which never
 include a bag, are left out of these searches. Kiwi doesn't say how much of a price is the bag, so the app can't
 tell whether a Wizz Air fare qualifies for the club discount and doesn't take it off. FlixBus includes hand luggage.
+
+**Extra cities:** FlixBus's city search doesn't find 173 places near an airport, such as Malta, Tenerife, Crete,
+Trondheim and Marrakesh, so the app has its own list of them in `android/engine/src/main/resources/layover/cities.csv`.
+It knows no buses there, only flights and direct trains.
 
 **Contact for trains:** Transitous requires each app to say how its author can be reached. The app sends the
 address after `contact=` in `android/gradle.properties` with every train search. It's set to this repository.
@@ -122,4 +126,5 @@ The code is under the [MIT licence](LICENSE). That doesn't cover the data that t
 - Train times: [Transitous and its sources](https://transitous.org/sources/), including
   [OpenStreetMap](https://www.openstreetmap.org/copyright).
 - Airports: [OurAirports](https://ourairports.com/data/) (public domain).
+- Extra cities: [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), with some names changed.
 - Icons: Google's Material icons (Apache License 2.0).

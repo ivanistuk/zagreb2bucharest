@@ -187,6 +187,36 @@ class OtherSourcesTest {
         val ryanair = Ryanair(http { _, _ -> error("Nothing to ask") })
         assertEquals(emptyList(), ryanair.cheapestPerDay(Airports["VIE"]!!, Airports["OTP"]!!, Query(ZAG, BUH, START, START, cabinBag = true)))
     }
+
+    private fun flixbus(vararg cities: Triple<String, Double, Double>) = FlixBus(http { _, _ ->
+        200 to cities.joinToString(",", "[", "]") { (name, lat, lon) -> """{"id":"flix-$name","name":"$name","country":"xx","location":{"lat":$lat,"lon":$lon}}""" }
+    })
+
+    @Test
+    fun `cities that FlixBus doesn't know are found by name, island and other spellings`() = runBlocking {
+        suspend fun find(text: String) = flixbus().findCities(text).map { it.name }
+        assertEquals(listOf("Valletta, Malta"), find("malta"))
+        assertEquals(listOf("Playa de las Américas, Tenerife", "Santa Cruz de Tenerife"), find("Tenerife"))
+        assertEquals(find("Crete"), find("Kreta"))
+        assertEquals(listOf(listOf("Bodø"), listOf("Palma de Mallorca"), listOf("Ísafjörður")), listOf("Bodo", "MAJORCA", " isafjordur").map { find(it) })
+        assertEquals(emptyList(), find("--"))
+    }
+
+    @Test
+    fun `a whole word goes before FlixBus's cities, the start of one after them`() = runBlocking {
+        val flixbus = flixbus(Triple("Palmas", -10.2, -48.3))
+        assertEquals(listOf("Palma de Mallorca", "Santa Cruz de La Palma", "Palmas", "Las Palmas de Gran Canaria"), flixbus.findCities("Palma").map { it.name })
+        assertEquals("Palmas", flixbus.findCities("Pal").first().name)
+        assertEquals("Palmas", flixbus.findCities("la").first().name)
+        // The buses of a city that FlixBus knows after all aren't lost.
+        assertEquals(listOf("flix-Malta"), flixbus(Triple("Malta", 35.9, 14.5)).findCities("Malta").map { it.id })
+    }
+
+    @Test
+    fun `FlixBus isn't asked where a city it doesn't know leads`() = runBlocking {
+        val malta = flixbus().findCities("Malta").single()
+        assertEquals(emptyList(), FlixBus(http { _, _ -> error("Nothing to ask") }).reachable(malta))
+    }
 }
 
 class HttpTest {

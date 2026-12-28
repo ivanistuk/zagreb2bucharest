@@ -1,7 +1,9 @@
 package layover
 
+import java.text.Normalizer
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -30,13 +32,7 @@ data class Airport(
 object Airports {
     /** From OurAirports (public domain). */
     val all: Map<String, Airport> by lazy {
-        val stream = checkNotNull(Airports::class.java.getResourceAsStream("/layover/airports.csv"))
-        stream.bufferedReader().useLines { lines ->
-            lines.drop(1).filter { it.isNotBlank() }.map { line ->
-                val f = csvFields(line)
-                Airport(f[0], f[1], f[2], f[3], f[4].toDouble(), f[5].toDouble(), f[6] == "large")
-            }.associateBy { it.iata }
-        }
+        table("airports.csv") { f -> Airport(f[0], f[1], f[2], f[3], f[4].toDouble(), f[5].toDouble(), f[6] == "large") }.associateBy { it.iata }
     }
 
     operator fun get(iata: String): Airport? = all[iata]
@@ -58,17 +54,53 @@ object Airports {
         SI Europe/Ljubljana|SK Europe/Bratislava|TN Africa/Tunis|TR Europe/Istanbul|UA Europe/Kiev|XK Europe/Belgrade
     """.split('|', '\n').map { it.trim() }.filter { it.isNotEmpty() }
         .associate { it.substringBefore(' ') to it.substringAfter(' ') }
+}
 
-    private fun csvFields(line: String): List<String> {
-        val fields = mutableListOf(StringBuilder())
-        var quoted = false
-        for (c in line) when {
-            c == '"' -> quoted = !quoted
-            c == ',' && !quoted -> fields += StringBuilder()
-            else -> fields.last().append(c)
+/** Cities near an airport that FlixBus's search doesn't find, such as those on Malta and Crete. Places from GeoNames (CC BY 4.0). */
+object MoreCities {
+    private const val ID = "own:"
+    private const val SAME_CITY_KM = 15.0
+    private const val WORD = 3 // shorter ones, like "la", are in many names
+
+    private val all: List<Pair<City, List<String>>> by lazy {
+        table("cities.csv") { f ->
+            City("$ID${f[1]}:${f[0]}", f[0], f[1], f[2].toDouble(), f[3].toDouble()) to (listOf(f[0]) + f[4].split('/')).map { " ${plain(it)} " }
         }
-        return fields.map { it.toString() }
     }
+
+    operator fun contains(city: City): Boolean = city.id.startsWith(ID)
+
+    /** What FlixBus [found] for a text, plus the cities that match it here: first those with the whole word, last those that only begin with it. */
+    fun addTo(found: List<City>, text: String): List<City> {
+        val typed = plain(text).ifEmpty { return found }
+        val matches = all.filter { (city, names) ->
+            names.any { " $typed" in it } && found.none { distanceKm(city.lat, city.lon, it.lat, it.lon) < SAME_CITY_KM }
+        }
+        val (whole, begun) = matches.partition { (_, names) -> typed.length >= WORD && names.any { " $typed " in it } }
+        return whole.map { it.first } + found + begun.map { it.first }
+    }
+
+    /** Lower case without accents or punctuation, so that "Bodo" finds Bodø. */
+    private fun plain(text: String): String = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace("\\p{M}+".toRegex(), "").replace('ø', 'o').replace("æ", "ae").replace('ð', 'd').replace('ı', 'i')
+        .replace("[^\\p{L}\\p{N}]+".toRegex(), " ").trim()
+}
+
+/** The rows of a table in the app, without its header. */
+private fun <T> table(file: String, row: (List<String>) -> T): List<T> =
+    checkNotNull(Airports::class.java.getResourceAsStream("/layover/$file")).bufferedReader().useLines { lines ->
+        lines.drop(1).filter { it.isNotBlank() }.map { row(csvFields(it)) }.toList()
+    }
+
+private fun csvFields(line: String): List<String> {
+    val fields = mutableListOf(StringBuilder())
+    var quoted = false
+    for (c in line) when {
+        c == '"' -> quoted = !quoted
+        c == ',' && !quoted -> fields += StringBuilder()
+        else -> fields.last().append(c)
+    }
+    return fields.map { it.toString() }
 }
 
 internal val City.zone: ZoneId get() = Airports.zones[country]?.let(ZoneId::of) ?: ZoneOffset.UTC
