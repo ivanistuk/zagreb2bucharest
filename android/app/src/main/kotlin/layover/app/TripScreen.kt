@@ -126,8 +126,8 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
             leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (link in leg.links(adults)) {
-                    if (link.best) FilledTonalButton(onClick = { links.openUri(link.url) }) { Text("Open ${link.site}") }
-                    else OutlinedButton(onClick = { links.openUri(link.url) }) { Text("Open ${link.site}") }
+                    if (link.best) FilledTonalButton(onClick = { link.open(links::openUri) }) { Text("Open ${link.site}") }
+                    else OutlinedButton(onClick = { link.open(links::openUri) }) { Text("Open ${link.site}") }
                 }
             }
         }

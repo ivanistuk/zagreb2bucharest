@@ -64,6 +64,10 @@ the way, the app also tries one or more in the city between two Ryanair flights.
 **Age of the prices:** the app shows prices again for up to 6 hours without asking the sites, and says when they were checked.
 "Refresh" checks all of them again. If a site doesn't answer, the older price stays and the app says so.
 
+**Booking:** the buttons on a trip's screen open the site to book on. Wizz Air's and Ryanair's open their own app instead, if
+it's installed. In Ryanair's app, the search is filled in and "Let's go" shows the flight. That kind of link isn't documented, so
+an update of Ryanair's app can break it.
+
 **Share** on a trip's screen sends its times, prices and booking links as a message.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,

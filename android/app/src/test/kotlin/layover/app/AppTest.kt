@@ -209,6 +209,20 @@ class FormatTest {
     }
 
     @Test
+    fun `a Ryanair flight opens in Ryanair's app, or on its website without the app`() {
+        val flight = flight(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9))).copy(url = "https://www.ryanair.com/x")
+        val app = "ryanair-app://search/oneway?departure=ZAG:arrival=BGY:departureDate=2027-02-01:paxNum=2-0-0-0"
+        fun opened(leg: Leg, installed: Boolean): List<String> = buildList {
+            leg.links(2).first().open { if (it == app && !installed) throw IllegalArgumentException("No app") else add(it) }
+        }
+        assertEquals(listOf(app), opened(flight, installed = true))
+        assertEquals(listOf("https://www.ryanair.com/x"), opened(flight, installed = false))
+        assertEquals(listOf(app), opened(VIA_BERGAMO.copy(tickets = listOf(flight, TO_BANEASA)), installed = true))
+        assertEquals(listOf("https://www.kiwi.com/x"), opened(flight.copy(url = "https://www.kiwi.com/x"), installed = true))
+        assertTrue("ryanair-app" !in Trip(listOf(flight), 2).shareText("Zagreb → Bergamo", false, null))
+    }
+
+    @Test
     fun `a shared trip has the times, prices and links`() {
         val trip = Trip(listOf(
             Leg(Mode.BUS, "Zagreb", "Budapest Népliget", at(1, 17, 5), at(1, 21), 34.37, "FlixBus", url = "https://shop.global.flixbus.com/x"),

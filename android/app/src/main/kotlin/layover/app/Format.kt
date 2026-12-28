@@ -235,16 +235,30 @@ fun Leg.hops(): List<Pair<Stop, Stop>> = segments.map { s ->
     Stop(s.depart, name(s.from, s.fromCity)) to Stop(s.arrive, name(s.to, s.toCity))
 }.ifEmpty { listOf(Stop(depart, from) to Stop(arrive, to)) }
 
-/** A page to book on. [best] are the ones to book on for the price that the app shows, the others are alternatives. */
-data class BookingLink(val site: String, val url: String, val best: Boolean = true)
+/**
+ * A page to book on. [best] are the ones to book on for the price that the app shows, the others are alternatives.
+ * [appUrl] opens the same in the site's own app, for one that doesn't take links to its website.
+ */
+data class BookingLink(val site: String, val url: String, val best: Boolean = true, val appUrl: String? = null)
 
 fun Leg.links(adults: Int): List<BookingLink> = buildList {
     for (ticket in tickets) {
-        add(if (ticket.isWizz) BookingLink("Wizz Air for ${ticket.airports()}", ticket.wizzUrl(adults)) else BookingLink("${ticket.site()} for ${ticket.airports()}", ticket.url))
+        add(if (ticket.isWizz) BookingLink("Wizz Air for ${ticket.airports()}", ticket.wizzUrl(adults)) else BookingLink("${ticket.site()} for ${ticket.airports()}", ticket.url, appUrl = ticket.appUrl(adults)))
     }
     together?.let { add(BookingLink("Kiwi for both", it.url, best = false)) }
     if (isWizz) add(BookingLink("Wizz Air", wizzUrl(adults)))
-    if (url.isNotEmpty()) add(BookingLink(site(), url, best = !isWizz))
+    if (url.isNotEmpty()) add(BookingLink(site(), url, best = !isWizz, appUrl = appUrl(adults)))
+}
+
+/** Ryanair's app only takes links of its own kind, which aren't documented: a search with the values separated by colons. */
+private fun Leg.appUrl(adults: Int): String? =
+    if (site() == "Ryanair") "ryanair-app://search/oneway?departure=$from:arrival=$to:departureDate=${depart.toLocalDate()}:paxNum=$adults-0-0-0" else null
+
+/** Opens the site's own app if there's a link for it and it's installed, and the website otherwise. */
+fun BookingLink.open(openUri: (String) -> Unit) {
+    // Android's UriHandler throws this when no app takes the link.
+    val opened = appUrl != null && try { openUri(appUrl); true } catch (_: IllegalArgumentException) { false }
+    if (!opened) openUri(url)
 }
 
 private fun Leg.site(): String = when {
