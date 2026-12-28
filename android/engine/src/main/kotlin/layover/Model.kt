@@ -1,6 +1,7 @@
 package layover
 
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -128,6 +129,8 @@ data class Query(
     val valuePerHour: Double = 10.0,
     /** How many flights to look up buses for. */
     val details: Int = 30,
+    /** Trips that leave before this moment are gone. */
+    val now: Instant = Instant.MIN,
 ) {
     /** Days a trip may involve a flight. */
     val days: List<LocalDate>

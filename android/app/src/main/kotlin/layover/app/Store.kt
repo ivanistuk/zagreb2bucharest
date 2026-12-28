@@ -2,6 +2,7 @@ package layover.app
 
 import android.content.Context
 import androidx.core.content.edit
+import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -48,7 +49,7 @@ data class Form(
             origin = (from ?: return null).toCity(), destination = (to ?: return null).toCity(),
             start = startDate, end = endDate, adults = adults, maxRideHours = maxRideHours.toDouble(),
             minNights = minNights, maxNights = maxNights, weekendOnly = weekendOnly, trains = trains, avoidNight = avoidNight,
-            valuePerHour = hourValue.toDouble(),
+            valuePerHour = hourValue.toDouble(), now = Instant.now(),
         )
     }
 }

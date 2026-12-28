@@ -11,7 +11,13 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -82,6 +88,23 @@ class KiwiTest {
         assertEquals(listOf("LJU,BUD,SPU,VIE", "BUD", "BUD", "VIE", "VIE", "LJU,SPU"), asked)
         assertEquals(20, legs.count { it.from == "BUD" }) // every day, though a page holds 15
         assertEquals(1, legs.count { it.from == "SPU" }) // not hidden by the busy ones
+    }
+
+    @Test
+    fun `a long range takes longer periods, not more searches`() = runBlocking {
+        suspend fun periods(days: Long): List<Long> {
+            val asked = mutableListOf<Long>()
+            val kiwi = Kiwi(http { body, _ ->
+                val a = arguments(body)
+                asked += day(a.str("departureDateTo")).toEpochDay() - day(a.str("departureDate")).toEpochDay() + 1
+                200 to page(List(15) { itinerary(START) })
+            })
+            kiwi.direct(airports("BUD"), airports("BBU"), Query(ZAG, BUH, START, START.plusDays(days - 1)), true)
+            return asked.drop(1) // the first covers the whole range, to see which airports are busy
+        }
+        assertEquals(listOf(14L, 14L), periods(28))
+        assertEquals(listOf(14L, 14L, 14L, 14L), periods(56))
+        assertEquals(listOf(83L, 83L, 83L, 81L), periods(330))
     }
 
     @Test
@@ -181,6 +204,38 @@ class HttpTest {
         assertEquals(emptyList<File>(), folder.listFiles()!!.toList())
         folder.deleteRecursively()
         Unit
+    }
+
+    private suspend fun Http.ask() = get("https://example.com/", emptyMap(), 1.hours) { it }
+
+    @Test
+    fun `the same question asked several times at once is sent once`() = runBlocking {
+        var asked = 0
+        val http = http { _, n -> asked = n; Thread.sleep(50); 200 to "answer" }
+        assertEquals(List(5) { "answer" }, List(5) { async(Dispatchers.Default) { http.ask() } }.awaitAll())
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun `a refusal reaches everyone who waits for the answer`() = runBlocking {
+        var asked = 0
+        val http = http { _, n -> asked = n; Thread.sleep(50); 403 to "" }
+        supervisorScope {
+            val all = List(5) { async(Dispatchers.Default) { http.ask() } }
+            all.forEach { assertFailsWith<SourceException> { it.await() } }
+        }
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun `stopping a search doesn't stop a new one that waits for the same answer`() = runBlocking {
+        val began = CompletableDeferred<Unit>()
+        val http = http { _, n -> if (n == 1) { began.complete(Unit); Thread.sleep(60_000) }; 200 to "answer $n" }
+        val old = async(Dispatchers.Default) { http.ask() }
+        began.await()
+        val new = async(Dispatchers.Unconfined) { http.ask() } // runs until it waits
+        old.cancelAndJoin()
+        assertEquals("answer 2", new.await())
     }
 
     @Test

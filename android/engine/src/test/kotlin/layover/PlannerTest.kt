@@ -2,6 +2,7 @@ package layover
 
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -29,9 +30,9 @@ private fun trip(price: Double, hours: Long, start: ZonedDateTime = at(FRIDAY, "
     Trip(listOf(Leg(Mode.BUS, "a", "b", start, start.plusHours(hours), price)), 1, nights = nights)
 private fun query(change: Query.() -> Query = { this }) = Query(ZAGREB, BUCHAREST, MONDAY, MONDAY.plusDays(6)).change()
 
-private class FakeGround(val rides: List<Leg>) : GroundSource {
+private class FakeGround(val rides: List<Leg>, val error: SourceException? = null) : GroundSource {
     override suspend fun findCities(text: String) = listOf(ZAGREB)
-    override suspend fun reachable(city: City) = if (city == ZAGREB) listOf(BUDAPEST) else emptyList()
+    override suspend fun reachable(city: City) = if (error != null) throw error else if (city == ZAGREB) listOf(BUDAPEST) else emptyList()
     override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) =
         rides.filter { from == ZAGREB && to == BUDAPEST && it.depart.toLocalDate() == day }
 }
@@ -119,6 +120,16 @@ class PlannerTest {
     }
 
     @Test
+    fun `without FlixBus there are still flights from home`() = runTest {
+        val direct = flight(FRIDAY, "10:00", "12:00").copy(from = "ZAG", to = "OTP")
+        val result = Planner(FakeGround(emptyList(), SourceException("FlixBus is busy")), FakeFlights(listOf(direct)), FakeFares()).search(query())
+        assertEquals("ZAG", result.trips.single().legs.single { it.mode == Mode.FLIGHT }.from)
+        assertEquals(listOf("Buses are missing: FlixBus is busy."), result.notes)
+        val offline = Planner(FakeGround(emptyList(), OfflineException()), FakeFlights(emptyList(), OfflineException()), FakeFares())
+        assertTrue(runCatching { offline.search(query()) }.exceptionOrNull() is OfflineException)
+    }
+
+    @Test
     fun `no connection fails the search unless another source has trips`() = runTest {
         val rides = FakeGround(listOf(bus(FRIDAY, "07:30", "12:20")))
         val gone = FakeFlights(emptyList(), OfflineException())
@@ -203,6 +214,36 @@ class PlannerTest {
         val q = query { copy(details = 1, avoidNight = true) }
         assertEquals(1, search(listOf(bus(FRIDAY, "07:30", "12:20")), cheap + flight(FRIDAY, "18:00", "19:30"), q = q).trips.size)
         assertTrue("night" in search(listOf(bus(FRIDAY, "07:30", "12:20")), cheap, q = q).notes.single())
+    }
+
+    @Test
+    fun `flights that can't fit the dates don't take the place of others`() = runTest {
+        val saturday = FRIDAY.plusDays(1)
+        val rides = listOf(bus(FRIDAY, "07:30", "12:20"), bus(saturday, "07:30", "12:20"))
+        val good = flight(saturday, "18:00", "19:30")
+        // No bus leaves after Friday 16:00 and still makes these.
+        val early = (1..5).map { flight(FRIDAY, "1$it:30", "20:00", price = 10.0) }
+        val weekend = query { copy(details = 1, weekendOnly = true) }
+        assertEquals(saturday, search(rides, early + good, q = weekend).trips.single().depart.toLocalDate())
+        // The first day is too short for a bus before a morning flight.
+        val first = (1..5).map { flight(FRIDAY, "0$it:30", "10:00", price = 10.0) }
+        assertEquals(1, search(rides, first + good, q = query { copy(details = 1, start = FRIDAY) }).trips.size)
+    }
+
+    @Test
+    fun `one flight from two sources takes one place`() = runTest {
+        val rides = listOf(bus(FRIDAY, "07:30", "12:20"))
+        val flights = listOf(flight(FRIDAY, "18:00", "19:30", 12.0), flight(FRIDAY, "20:00", "21:30", 13.0), flight(FRIDAY, "22:00", "23:30", 14.0))
+        val cheaper = flights.map { it.copy(fare = it.fare - 2, number = "") }
+        val trips = search(rides, flights, cheaper, q = query { copy(details = 3) }).trips // two places for each layover city
+        assertEquals(listOf(10.0, 11.0), trips.map { t -> t.legs.single { it.mode == Mode.FLIGHT }.fare }.sorted())
+    }
+
+    @Test
+    fun `trips that have already left are gone`() = runTest {
+        val rides = listOf(bus(FRIDAY, "07:30", "12:20"), bus(FRIDAY, "09:30", "14:20"))
+        suspend fun at(now: Instant) = search(rides, listOf(flight(FRIDAY, "20:00", "21:30")), q = query { copy(now = now) }).trips.size
+        assertEquals(listOf(2, 1, 0), listOf("07:00", "08:00", "10:00").map { at(at(FRIDAY, it).toInstant()) })
     }
 
     @Test

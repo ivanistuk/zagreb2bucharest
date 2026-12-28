@@ -11,8 +11,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -91,6 +95,9 @@ class Http(
 ) {
     private val slots = ConcurrentHashMap<String, Semaphore>()
 
+    /** Requests that are on their way, by what they ask for. */
+    private val underway = ConcurrentHashMap<String, Deferred<String>>()
+
     /** [parse] also decides whether an answer is good enough to remember. */
     suspend fun <T> get(url: String, params: Map<String, String>, keep: Duration, agent: String = USER_AGENT, parse: (String) -> T): T {
         val full = url.toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
@@ -100,13 +107,35 @@ class Http(
     suspend fun <T> post(url: String, json: String, keep: Duration, parse: (String) -> T): T =
         cached("POST $url $json", url.toHttpUrl(), json, keep, USER_AGENT, parse)
 
+    /** Whoever asks for something that is already on its way waits for that answer instead of asking again. */
     private suspend fun <T> cached(key: String, url: HttpUrl, json: String?, keep: Duration, agent: String, parse: (String) -> T): T {
-        cache.get(key)?.let { return read(url, it, parse) }
+        while (true) {
+            val mine = CompletableDeferred<String>()
+            val other = underway.putIfAbsent(key, mine)
+            if (other == null) {
+                val answer = runCatching { ask(key, url, json, keep, agent, parse) }
+                underway.remove(key)
+                answer.onSuccess { mine.complete(it.first) }.onFailure { mine.completeExceptionally(it) }
+                return answer.getOrThrow().second
+            }
+            val text = try {
+                other.await()
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                continue // only the search that asked first was stopped
+            }
+            return read(url, text, parse)
+        }
+    }
+
+    /** The answer as it was sent, and what [parse] makes of it. */
+    private suspend fun <T> ask(key: String, url: HttpUrl, json: String?, keep: Duration, agent: String, parse: (String) -> T): Pair<String, T> {
+        cache.get(key)?.let { return it to read(url, it, parse) }
         var attempt = 1
         while (true) {
             try {
                 val text = send(url, json, agent)
-                return read(url, text, parse).also { cache.put(key, text, keep) }
+                return (text to read(url, text, parse)).also { cache.put(key, text, keep) }
             } catch (e: TemporaryException) {
                 if (attempt >= e.tries) throw e
             }

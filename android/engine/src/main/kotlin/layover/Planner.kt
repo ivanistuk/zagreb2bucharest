@@ -49,8 +49,8 @@ class Planner(
         onStep(Step.CITIES)
         val home = localAirports(q.origin)
         val away = localAirports(q.destination)
-        val nearHome = async { ground.reachable(q.origin) }
-        val nearAway = async { ground.reachable(q.destination) }
+        val nearHome = async { notes.orEmpty(NO_BUSES) { ground.reachable(q.origin) } }
+        val nearAway = async { notes.orEmpty(NO_BUSES) { ground.reachable(q.destination) } }
         val withTrains = trains != null && q.trains
         val railHome = async { if (withTrains) railCities(q.origin, nearHome.await(), arriving = false, q, notes) else emptyList() }
         val railAway = async { if (withTrains) railCities(q.destination, nearAway.await(), arriving = true, q, notes) else emptyList() }
@@ -259,6 +259,7 @@ class Planner(
         private const val HUB_AIRPORT_KM = 65.0 // how far a layover city's airport may be from its bus stop
         private const val MOST_TRAIN_SEARCHES = 10
         private const val NO_FLIGHTS = "Some flights are missing"
+        private const val NO_BUSES = "Buses are missing"
         private const val EXIT_MINUTES = 30L // from landing to leaving the airport
 
         private fun localAirports(city: City) = Airports.near(city.lat, city.lon, HOME_AIRPORT_KM).map { it.first }
@@ -283,32 +284,48 @@ class Planner(
                 return c.flight.fare + hub.priceHint * q.adults + q.valuePerHour * (ride / 60.0 + hours)
             }
             val perGroup = mutableMapOf<String, Int>()
-            return candidates.filter { !q.avoidNight || byDay(it, q) }.sortedWith(compareBy({ rough(it) }, { it.flight.depart })).filter {
+            // Two sources can offer the same flight: the cheaper one is enough.
+            val different = candidates.sortedBy { it.flight.fare }
+                .distinctBy { c -> c.flight.let { listOf(c.group, it.from, it.to, it.depart.toInstant(), it.arrive.toInstant()) } }
+            return different.filter { possible(it, q) }.sortedWith(compareBy({ rough(it) }, { it.flight.depart })).filter {
                 val taken = perGroup.getOrDefault(it.group, 0)
                 (taken < maxOf(2, q.details / 3)).also { ok -> if (ok) perGroup[it.group] = taken + 1 }
             }.take(q.details)
         }
 
-        /** Whether the flight, and getting to and from its airports, leave the night free. */
-        private fun byDay(c: Candidate, q: Query): Boolean {
+        /**
+         * Whether any trip with this flight could be allowed: the quickest ride at the best moment must fit the dates,
+         * and the flight, with getting to and from its airports, must leave the night free if asked for.
+         */
+        private fun possible(c: Candidate, q: Query): Boolean {
             fun km(hub: Hub?, city: City, iata: String) = hub?.stops?.minOf { it.km }
                 ?: Airports[iata]?.let { distanceKm(city.lat, city.lon, it.lat, it.lon) } ?: 0.0
             val there = km(c.rideFirst, q.origin, c.flight.from)
             val back = km(c.rideLast, q.destination, c.flight.to)
             val leave = c.flight.depart.minusMinutes(q.airportMinutes + transferEstimate(there).minutes)
-            return listOf(transfer("", "", leave, there, q), c.flight, transfer("", "", c.flight.arrive.plusMinutes(EXIT_MINUTES), back, q))
-                .none { it.atNight }
+            val out = transfer("", "", c.flight.arrive.plusMinutes(EXIT_MINUTES), back, q)
+            if (q.avoidNight && listOf(transfer("", "", leave, there, q), c.flight, out).any { it.atNight }) return false
+            // Times to a station include the wait for a train, so they don't tell how quick a ride can be.
+            fun ride(hub: Hub) = q.delayMinutes + if (hub.byTrain) 0 else hub.rideMinutes
+            return inDates(
+                c.rideFirst?.let { leave.minusMinutes(ride(it)) } ?: leave,
+                c.rideLast?.let { out.arrive.plusMinutes(ride(it)) } ?: out.arrive, q,
+            )
         }
 
         internal fun allowed(trip: Trip, q: Query): Boolean {
             if (q.avoidNight && trip.legs.any { it.atNight }) return false
-            val leaves = trip.depart.toLocalDate()
-            val arrives = trip.arrive.toLocalDate()
-            if (leaves < q.start || arrives > q.end) return false
             if (trip.via.isNotEmpty() && trip.nights !in q.minNights..q.maxNights) return false
+            return inDates(trip.depart, trip.arrive, q)
+        }
+
+        private fun inDates(depart: ZonedDateTime, arrive: ZonedDateTime, q: Query): Boolean {
+            val leaves = depart.toLocalDate()
+            val arrives = arrive.toLocalDate()
+            if (leaves < q.start || arrives > q.end || depart.toInstant() < q.now) return false
             if (q.weekendOnly) {
                 val friday = leaves.plusDays(5L - leaves.dayOfWeek.value)
-                return trip.depart.toLocalDateTime() >= friday.atTime(q.fridayFrom) && arrives <= friday.plusDays(2)
+                return depart.toLocalDateTime() >= friday.atTime(q.fridayFrom) && arrives <= friday.plusDays(2)
             }
             return true
         }
