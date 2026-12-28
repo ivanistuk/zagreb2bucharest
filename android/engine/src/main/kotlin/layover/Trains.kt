@@ -4,8 +4,10 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -21,8 +23,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 interface TrainSource {
+    /** The last day with a timetable, if that's before the end of [q], or else some day from there on. */
+    suspend fun lastDay(q: Query): LocalDate
+
     /** Those of [among] with a train from [city], or to it when [arriving], that suits the longest ride in [q]. */
-    suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query): List<City>
+    suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City>
 
     suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg>
 }
@@ -46,8 +51,24 @@ class Transitous(
     private val today: () -> LocalDate = LocalDate::now,
 ) : TrainSource {
 
-    override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query): List<City> = coroutineScope {
-        val day = typicalDay(q.start)
+    /**
+     * Timetables reach about 11 weeks ahead. Most searches for later days find nothing without
+     * saying why, but this one is refused, and the refusal names the days that are covered.
+     */
+    override suspend fun lastDay(q: Query): LocalDate {
+        val day = maxOf(q.end, typicalDay(q.start))
+        return try {
+            ask("v6/plan", mapOf(
+                "fromPlace" to ANYWHERE, "toPlace" to ANYWHERE, "time" to day.atTime(12, 0).toInstant(ZoneOffset.UTC).toString(),
+                "searchWindow" to "60", "numItineraries" to "1", "maxDirectTime" to "0", "transitModes" to "HIGHSPEED_RAIL"), 30) { day }
+        } catch (e: RefusedException) {
+            val (date, time) = WINDOW_END.find(e.answer)?.destructured ?: return day
+            LocalDateTime.parse("${date}T$time").minusMinutes(1).toLocalDate()
+        }
+    }
+
+    override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City> = coroutineScope {
+        val day = minOf(typicalDay(q.start), lastDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.WEDNESDAY)))
         val limit = (q.maxRideHours * 60).toInt()
         val here = station(city) // looked up once, before the searches that all need it
         val near = among.map { it to distanceKm(city.lat, city.lon, it.lat, it.lon) }.sortedBy { it.second }
@@ -172,6 +193,9 @@ class Transitous(
         val TRAINS = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "REGIONAL_RAIL", "SUBURBAN", "NIGHT_RAIL")
         const val SEATED = "HIGHSPEED_RAIL,LONG_DISTANCE,REGIONAL_RAIL,SUBURBAN,SUBWAY"
         const val SLEEPER = "NIGHT_RAIL,SUBURBAN,SUBWAY"
+
+        const val ANYWHERE = "45.804,15.979"
+        val WINDOW_END = Regex("""timetable window \[[^,\]]*, (\d{4}-\d\d-\d\d) (\d\d:\d\d)\[""") // the end isn't part of it
 
         val LONG_DISTANCE = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL")
         const val STATION_KM = 5.0 // how far from the centre a main station may be

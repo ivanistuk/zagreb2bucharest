@@ -57,9 +57,12 @@ private class FakeFares(val legs: List<Leg> = emptyList()) : FareFinder {
         legs.filter { it.from == from.iata && it.to == to.iata }
 }
 
-private class FakeTrains(val cities: List<City>, val rides: List<Leg>, val homeOnly: Boolean = true) : TrainSource {
+private class FakeTrains(
+    val cities: List<City>, val rides: List<Leg>, val homeOnly: Boolean = true, val last: LocalDate = LocalDate.MAX,
+) : TrainSource {
     val asked = mutableListOf<LocalDate>()
-    override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query) = if (arriving && homeOnly) emptyList() else cities
+    override suspend fun lastDay(q: Query) = last
+    override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = if (arriving && homeOnly) emptyList() else cities
     override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = rides.filter { it.depart.toLocalDate() == day }.also { asked += day; delay(1000) }
 }
 
@@ -169,6 +172,24 @@ class PlannerTest {
         assertEquals(listOf(Mode.BUS), early!!.trips.map { it.legs.first().mode })
         assertEquals(10, trains.asked.size)
         assertEquals(11, result.trips.size)
+    }
+
+    @Test
+    fun `days without a train timetable are named and not looked up`() = runTest {
+        val days = (0L..6L).map { MONDAY.plusDays(it) }
+        suspend fun search(last: LocalDate): Pair<FakeTrains, Result> {
+            val trains = FakeTrains(listOf(BUDAPEST), days.map { train(it, "07:00", "11:30") }, last = last)
+            return trains to Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), FakeFlights(days.map { flight(it, "18:00", "19:30") }), FakeFares(), trains).search(query())
+        }
+        val (some, partly) = search(MONDAY.plusDays(1))
+        assertEquals(days.take(2), some.asked.sorted())
+        assertEquals(listOf(Mode.BUS, Mode.TRAIN, Mode.TRAIN), partly.trips.map { it.legs.first().mode }.sorted())
+        assertEquals(listOf("Trains after 5 January 2027 are missing: Transitous doesn't have their timetables yet."), partly.notes)
+        val (none, busOnly) = search(MONDAY.minusDays(1))
+        assertEquals(emptyList(), none.asked)
+        assertEquals(listOf(Mode.BUS), busOnly.trips.map { it.legs.first().mode })
+        assertEquals(listOf("Trains after 3 January 2027 are missing: Transitous doesn't have their timetables yet."), busOnly.notes)
+        assertEquals(emptyList(), search(days.last()).second.notes)
     }
 
     @Test
@@ -304,7 +325,8 @@ class PlannerTest {
         val trains = object : TrainSource {
             var running = 0
             var asked = 0
-            override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query) = listOf(if (arriving) lisbon else BUDAPEST)
+            override suspend fun lastDay(q: Query) = q.end
+            override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = listOf(if (arriving) lisbon else BUDAPEST)
             override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> {
                 assertEquals(1, ++running)
                 asked++

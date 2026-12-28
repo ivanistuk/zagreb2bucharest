@@ -37,7 +37,8 @@ The fares are part of the app, so they need updating by hand: compare the table 
 
 Night trains may take longer than your longest ride. Trains often show up last in a search, because
 Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 10 train searches per
-trip search, and assumes that trains run alike on all workdays and on both weekend days.
+trip search, and assumes that trains run alike on all workdays and on both weekend days. Its timetables reach about
+11 weeks ahead (as of December 2026). For later dates the app shows no trains and says so.
 
 **No night travel** leaves out trips that are on the move between 1:00 and 5:00 local time: buses, trains,
 flights and the way to or from an airport. Staying overnight in a city on the way is still fine.

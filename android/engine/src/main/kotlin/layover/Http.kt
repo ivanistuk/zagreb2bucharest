@@ -30,6 +30,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /** A data source refused or failed a request. */
 open class SourceException(message: String) : Exception(message)
 
+/** The site turned the request down. Its [answer] may say why. */
+class RefusedException(message: String, val answer: String) : SourceException(message)
+
 /** Worth another try after a pause, up to [tries] in all. */
 open class TemporaryException(message: String, val tries: Int = 4) : SourceException(message)
 
@@ -168,7 +171,7 @@ class Http(
                         when {
                             response.isSuccessful -> response.body.string()
                             code == 429 || code >= 500 -> throw TemporaryException("${url.host} is busy ($code)")
-                            else -> throw SourceException("${url.host} refused the request ($code)")
+                            else -> throw RefusedException("${url.host} refused the request ($code)", response.body.string())
                         }
                     }
                 }

@@ -4,8 +4,11 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -55,8 +58,9 @@ class Planner(
         val nearHome = async { notes.orEmpty(NO_BUSES) { ground.reachable(q.origin) } }
         val nearAway = async { notes.orEmpty(NO_BUSES) { ground.reachable(q.destination) } }
         val withTrains = trains != null && q.trains
-        val railHome = async { if (withTrains) railCities(q.origin, nearHome.await(), arriving = false, q, notes) else emptyList() }
-        val railAway = async { if (withTrains) railCities(q.destination, nearAway.await(), arriving = true, q, notes) else emptyList() }
+        val lastTrains = async { if (withTrains) lastTrainDay(q, notes) else null }
+        val railHome = async { lastTrains.await()?.let { railCities(q.origin, nearHome.await(), arriving = false, q, it, notes) }.orEmpty() }
+        val railAway = async { lastTrains.await()?.let { railCities(q.destination, nearAway.await(), arriving = true, q, it, notes) }.orEmpty() }
         fun List<City>.near() = filter { it.rideMinutes <= q.maxRideHours * 60 }
         val first = hubs(nearHome.await().near(), home + away)
         val last = hubs(nearAway.await().near(), home + away)
@@ -65,7 +69,7 @@ class Planner(
         val candidates = candidates(q, home, away, first, last, notes, straight = q.minNights == 0)
 
         onStep(Step.BUSES)
-        val rides = Rides(q, notes)
+        val rides = Rides(q, lastTrains, notes)
         val viaHubs = shortlist(candidates, q).map { async { assemble(it, q, rides) } }
         val direct = nearHome.await().near().any { it.id == q.destination.id } && q.minNights == 0
         val byBus = if (direct) q.days.map { day -> async { rides.straight(day, byTrain = false) } } else emptyList()
@@ -225,17 +229,24 @@ class Planner(
             } }
     }
 
+    /** The last day with a train timetable, or null if there's none for these dates. */
+    private suspend fun lastTrainDay(q: Query, notes: Notes): LocalDate? {
+        val last = notes.orEmpty(NO_TRAINS) { listOf(trains!!.lastDay(q)) }.firstOrNull() ?: return null
+        if (last < q.end) notes += "Trains after ${last.format(DATE)} are missing: Transitous doesn't have their timetables yet."
+        return last.takeIf { it >= q.start }
+    }
+
     /** The big cities near airports that a train connects to [city], and the destination if it's one of them. */
-    private suspend fun railCities(city: City, known: List<City>, arriving: Boolean, q: Query, notes: Notes): List<City> {
+    private suspend fun railCities(city: City, known: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate, notes: Notes): List<City> {
         val cities = Airports.all.values.mapNotNull { a ->
             known.filter { distanceKm(it.lat, it.lon, a.lat, a.lon) <= HUB_AIRPORT_KM }.maxByOrNull { it.popularity }
         }
         val goal = if (arriving) emptyList() else listOf(q.destination)
-        return notes.orEmpty("Trains are missing") { trains!!.reachable(city, (cities + goal).distinctBy { it.id }, arriving, q) }
+        return notes.orEmpty(NO_TRAINS) { trains!!.reachable(city, (cities + goal).distinctBy { it.id }, arriving, q, lastDay) }
     }
 
     /** Buses and trains that suit the longest ride. */
-    private inner class Rides(private val q: Query, private val notes: Notes) {
+    private inner class Rides(private val q: Query, private val lastTrains: Deferred<LocalDate?>, private val notes: Notes) {
         private val byTrain = mutableMapOf<List<Any>, List<Leg>>()
         private val timetables = mutableMapOf<List<Any>, Pair<LocalDate, List<Leg>>>()
 
@@ -267,7 +278,7 @@ class Planner(
         private suspend fun trains(from: City, to: City, day: LocalDate): List<Leg> {
             val key = listOf(from.id, to.id, day)
             byTrain[key]?.let { return it }
-            if (byTrain.size >= MOST_TRAIN_SEARCHES) return emptyList()
+            if (byTrain.size >= MOST_TRAIN_SEARCHES || lastTrains.await().let { it == null || day > it }) return emptyList()
             return notes.orEmpty("Some trains are missing") { trains!!.rides(from, to, day, q.adults) }.also {
                 byTrain[key] = it
                 timetables.putIfAbsent(timetable(from, to, day), day to it)
@@ -307,6 +318,8 @@ class Planner(
         private const val NO_FLIGHTS = "Some flights are missing"
         private const val NO_RYANAIR = "Ryanair's own fares are incomplete"
         private const val NO_BUSES = "Buses are missing"
+        private const val NO_TRAINS = "Trains are missing"
+        private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         private const val EXIT_MINUTES = 30L // from landing to leaving the airport
         private val FIRST_BUS: LocalTime = LocalTime.of(4, 30) // from midnight until then, most airports have no bus or train
         private const val LISTED_UNTIL = 3 // FlixBus lists a day's buses until at least this hour of the next morning

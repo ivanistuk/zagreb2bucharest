@@ -302,8 +302,9 @@ class TransitousTest {
         val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             synchronized(asked) { asked += chain.request().url }
             assertEquals("layover/1 (+https://example.com)", chain.request().header("User-Agent"))
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
-                .body((if (chain.request().url.encodedPath.endsWith("/stops")) stops(chain.request().url) else answer(chain.request().url)).toResponseBody("application/json".toMediaType())).build()
+            val body = if (chain.request().url.encodedPath.endsWith("/stops")) stops(chain.request().url) else answer(chain.request().url)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (body.startsWith("""{"error"""")) 400 else 200).message("")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
         }).build()
         return Transitous(Http(DiskCache(null), client, pause = Duration.ZERO), "layover/1 (+https://example.com)") { today }
     }
@@ -412,12 +413,30 @@ class TransitousTest {
                 if (night == (m == 900)) """[{"duration":${m * 60}.0,"transfers":0}]""" else "[]"
             }}]}"""
         }
-        val found = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6)))
+        val found = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6)), START.plusDays(60))
         assertEquals(listOf("Graz 300 false", "Munich 900 true"), found.map { "${it.name} ${it.rideMinutes} ${it.overnight}" })
         assertEquals(22.8, found.first().priceHint)
         assertEquals(3, asked.count { "one-to-many" in it.encodedPath })
-        val byDay = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6), avoidNight = true))
+        val byDay = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6), avoidNight = true), START.plusDays(60))
         assertEquals(listOf("Graz"), byDay.map { it.name })
         assertTrue(asked.mapNotNull { it.queryParameter("time") }.all { it.startsWith("2027-02-10") }) // a Wednesday
+        asked.clear() // when timetables end before that day, the last Wednesday they cover has to do
+        source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6)), LocalDate.of(2027, 2, 5))
+        assertTrue(asked.mapNotNull { it.queryParameter("time") }.let { times -> times.size == 3 && times.all { it.startsWith("2027-02-03") } })
+    }
+
+    @Test
+    fun `the refusal of a late date says how far timetables reach`() = runBlocking {
+        fun query(start: LocalDate) = Query(ZAG, BUH, start, start.plusDays(6))
+        val end = LocalDate.of(2027, 3, 18)
+        val source = transitous { url ->
+            val time = url.queryParameter("time")!!
+            if (time < "$end") plan() else """{"error":"query time $time is outside of loaded timetable window [2026-11-27 00:00, $end 00:00["}"""
+        }
+        for (start in listOf("2027-03-12", "2027-03-18", "2027-06-01")) assertEquals(end.minusDays(1), source.lastDay(query(LocalDate.parse(start))))
+        assertTrue(source.lastDay(query(LocalDate.of(2027, 3, 11))) >= LocalDate.of(2027, 3, 17))
+        // If the words change one day, the search goes on as if nothing were missing.
+        val late = query(LocalDate.of(2027, 6, 1))
+        assertTrue(transitous { """{"error":"too late"}""" }.lastDay(late) >= late.end)
     }
 }
