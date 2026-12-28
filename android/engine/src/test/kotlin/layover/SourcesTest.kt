@@ -116,12 +116,14 @@ class KiwiTest {
         fun offer(price: Double, second: String) = """{"price":$price,"bookingUrl":"https://kiwi.com/u/$price","outbound":{"segments":[${hop("ZAG", "BGY", "11:05", "12:20")},$second]}}"""
         val answer = listOf(offer(115.0, hop("BGY", "OTP", "21:45", "23:55")), offer(133.0, hop("BGY", "OTP", "16:00", "19:10")))
         var asked = ""
-        val kiwi = Kiwi(http { body, _ -> asked = arguments(body).let { a -> listOf("flyFrom", "flyTo", "stopover_airports", "departureDate", "departureDateTo").joinToString(" ") { if (it in a) a.str(it) else "-" } }; 200 to page(answer) })
+        val kiwi = Kiwi(http { body, _ -> asked = arguments(body).let { a -> listOf("flyFrom", "flyTo", "stopover_airports", "departureDate", "departureDateTo", "dtime_from", "dtime_to").joinToString(" ") { if (it in a) a.str(it) else "-" } }; 200 to page(answer) })
         val q = Query(ZAG, BUH, START, START.plusDays(6))
         val legs = kiwi.withOneChange(airports("ZAG"), airports("OTP"), q.copy(end = START.plusDays(5))).associateBy { it.fare }
         assertEquals(Offer(133.0, "https://kiwi.com/u/133.0"), kiwi.together(legs.getValue(133.0), q))
-        assertEquals("ZAG OTP BGY 01/02/2027 01/02/2027", asked)
+        assertEquals("ZAG OTP BGY 01/02/2027 01/02/2027 11 12", asked)
         assertNull(kiwi.together(legs.getValue(133.0).let { it.copy(segments = it.segments.dropLast(1)) }, q))
+        kiwi.together(legs.getValue(133.0).let { it.copy(depart = it.depart.withHour(23)) }, q)
+        assertTrue(asked.endsWith("23 -")) // Kiwi doesn't take 24
     }
 
     @Test
@@ -188,6 +190,22 @@ class OtherSourcesTest {
         assertEquals(235, leg.duration.toMinutes())
         assertTrue("rideDate=05.02.2027" in leg.url)
     }
+
+    @Test
+    fun `a bus from an earlier search is found again by its stops and times`() = runBlocking {
+        fun ride(start: String, price: Double, status: String = "available", to: String = "s2") = """{"status":"$status","departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
+            "arrival":{"date":"2027-02-05T21:00:00+01:00","station_id":"$to"},"price":{"total":$price},"legs":[{}]}"""
+        suspend fun again(vararg rides: String): Leg? {
+            val before = FlixBus(http { _, _ -> 200 to day(ride("17:05", 15.0)) }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single()
+            return FlixBus(http { _, _ -> 200 to day(*rides) }).again(before, 2)?.also { assertEquals(before.copy(fare = it.fare), it) }
+        }
+        assertEquals(19.0, again(ride("12:00", 9.0), ride("17:05", 8.0, to = "s3"), ride("17:05", 19.0))?.fare)
+        assertNull(again(ride("17:05", 19.0, "full"), ride("17:10", 19.0)))
+        assertNull(FlixBus(http { _, _ -> error("not asked") }).again(Leg(Mode.BUS, "a", "b", START.atStartOfDay(ZAG.zone), START.atTime(5, 0).atZone(ZAG.zone), 9.0), 2))
+    }
+
+    private fun day(vararg rides: String) = """{"stations":{"s1":{"name":"Zagreb"},"s2":{"name":"Budapest Kelenföld"},"s3":{"name":"Budapest Népliget"}},
+        "trips":[{"results":{${rides.withIndex().joinToString(",") { (i, ride) -> "\"$i\":$ride" }}}}]}"""
 
     @Test
     fun `airports are named after the city they serve, not the town they stand in`() {
@@ -454,6 +472,15 @@ class TransitousTest {
         assertNotNull(ride(ZAG, maribor, changes = 1).tariff)
         assertNotNull(ride(ZAG, graz, start = "01T03:53", end = "01T08:22").tariff) // leaves at 4:53
         assertFalse(Trip(listOf(early), 2).estimated)
+    }
+
+    @Test
+    fun `HŽPP's fare is counted anew as the day gets closer, and guesses stay`() = runBlocking {
+        val early = ride(ZAG, graz, adults = 2, daysAhead = 5)
+        fun again(daysAhead: Long) = Hzpp.again(early, 2, START.minusDays(daysAhead)).let { it.fare to it.tariff?.daysAhead }
+        assertEquals(listOf(45.6 to 3, 48.4 to 1, 48.4 to null), listOf(3L, 1L, 0L).map(::again))
+        val guess = ride(graz, ZAG, adults = 2)
+        assertEquals(guess, Hzpp.again(guess, 2, START))
     }
 
     @Test

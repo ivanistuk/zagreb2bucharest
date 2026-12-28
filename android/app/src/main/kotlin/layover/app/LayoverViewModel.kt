@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,9 +18,12 @@ import layover.DiskCache
 import layover.FlixBus
 import layover.Http
 import layover.Kiwi
+import layover.OfflineException
 import layover.PRICES
 import layover.Planner
 import layover.Query
+import layover.Recheck
+import layover.Rechecker
 import layover.Result
 import layover.Ryanair
 import layover.SourceException
@@ -27,8 +31,8 @@ import layover.Step
 import layover.Transitous
 import layover.Trip
 
-/** A trip on its own screen, and when its prices were [checked]. */
-data class OpenTrip(val trip: Trip, val checked: ClosedRange<Instant>?)
+/** A trip on its own screen, and when its prices were [checked]. [from] is set if it was opened from the saved ones. */
+data class OpenTrip(val trip: Trip, val checked: ClosedRange<Instant>?, val from: SavedTrip? = null)
 
 class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -37,7 +41,10 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     private val flixbus = FlixBus(http)
     /** Transitous wants a contact with every request, so there are no trains without one. */
     private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "Zagreb2Bucharest/${BuildConfig.VERSION_NAME} (+$it)") }
-    private val planner = Planner(flixbus, Kiwi(http), Ryanair(http), trains)
+    private val kiwi = Kiwi(http)
+    private val ryanair = Ryanair(http)
+    private val planner = Planner(flixbus, kiwi, ryanair, trains)
+    private val rechecker = Rechecker(flixbus, kiwi, ryanair)
     private var job: Job? = null
     private var query: Query? = null
 
@@ -68,6 +75,19 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         private set
     private var looking: Job? = null
 
+    /** In the order they leave. */
+    var savedTrips by mutableStateOf(store.loadTrips())
+        private set
+
+    /** Whether the prices of the [savedTrips] are being checked. */
+    var checking by mutableStateOf(false)
+        private set
+
+    /** Why they couldn't be checked the last time. */
+    var checkProblem by mutableStateOf<String?>(null)
+        private set
+    private var checkingSaved: Job? = null
+
     /** The key of a trip to open as soon as it's found. */
     private var wanted: String? = null
 
@@ -78,7 +98,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
             wanted = saved[TRIP]
             run(query, reopening = true)
             query.periods.find { it.start.toString() == saved[PERIOD] }?.let(::open)
-        }
+        } else savedTrips.find { it.key == saved[SAVED_TRIP] }?.let(::open)
     }
 
     fun change(update: Settings.() -> Settings) {
@@ -114,6 +134,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         saved[SEARCHING] = true
         search = before?.copy(refreshing = true) ?: Search.Running(Step.CITIES)
         job?.cancel()
+        checkingSaved?.cancel() // two searches at once would be too much for Kiwi
         job = viewModelScope.launch {
             search = try {
                 val whole = query.start..query.end
@@ -228,10 +249,66 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         saved[TRIP] = trip.key()
     }
 
+    fun open(trip: SavedTrip) {
+        openTrip = trip.opened()
+        saved[SAVED_TRIP] = trip.key
+    }
+
+    private fun SavedTrip.opened() = OpenTrip(trip, checked?.let { it..it }, this)
+
     private fun close() {
         openTrip = null
         wanted = null
         saved.remove<String>(TRIP)
+        saved.remove<String>(SAVED_TRIP)
+    }
+
+    /** The saved trip that is the same as the [open] one. */
+    fun savedAs(open: OpenTrip): SavedTrip? = (open.from?.key ?: open.trip.savedKey(settings.form.cabinBag)).let { key -> savedTrips.find { it.key == key } }
+
+    /** Saves the open trip, or removes it from the saved ones. */
+    fun toggleSaved() {
+        val open = openTrip ?: return
+        val same = savedAs(open)
+        // One that was only just removed comes back with the price it was first saved with.
+        saveTrips(if (same != null) savedTrips - same else savedTrips + (open.from ?: SavedTrip(settings.form.route, open.trip, settings.form.cabinBag, Instant.now(), open.checked?.start)))
+    }
+
+    private fun saveTrips(trips: List<SavedTrip>) {
+        savedTrips = trips.sortedBy { it.trip.depart }
+        store.saveTrips(savedTrips)
+    }
+
+    /** Finds out what the saved trips cost now: [all] of them, or only those that weren't checked in the last hour. */
+    fun checkSaved(all: Boolean = false) {
+        val now = Instant.now()
+        if (savedTrips.any { it.isOver(now) }) saveTrips(savedTrips.filter { !it.isOver(now) })
+        val since = if (all) now else now - RECENT
+        val due = savedTrips.filter { trip -> !trip.hasLeft(now) && trip.checked.let { it == null || it < since } }
+        if (due.isEmpty() || checkingSaved?.isActive == true) return
+        checkingSaved = viewModelScope.launch {
+            checking = true
+            checkProblem = null
+            try {
+                for (trip in due) {
+                    try {
+                        renew(trip.key, withContext(Dispatchers.Default) { rechecker.check(trip.first, trip.cabinBag, since) })
+                    } catch (e: SourceException) {
+                        checkProblem = e.advice()
+                        if (e is OfflineException) break
+                    }
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    /** Shows the new price of a saved trip, if it hasn't been removed. */
+    private fun renew(key: String, again: Recheck) {
+        val newer = savedTrips.find { it.key == key }?.with(again, Instant.now()) ?: return
+        saveTrips(savedTrips.map { if (it.key == key) newer else it })
+        if (openTrip?.from?.key == key) openTrip = newer.opened()
     }
 
     private fun closePeriod() {
@@ -253,11 +330,15 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         }
     }
 
-    /** What to bring back after Android ended the app in the background. */
     private companion object {
+        /** Prices this new needn't be checked again just because the app was opened. */
+        val RECENT: Duration = Duration.ofHours(1)
+
+        // What to bring back after Android ended the app in the background.
         const val SEARCHING = "searching"
         const val PERIOD = "period"
         const val TRIP = "trip"
+        const val SAVED_TRIP = "savedTrip"
         const val COUNT = "count"
     }
 }

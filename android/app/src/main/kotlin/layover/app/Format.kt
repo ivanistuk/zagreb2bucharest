@@ -27,7 +27,9 @@ private val DAY = DateTimeFormatter.ofPattern("EEE${NBSP}d${NBSP}MMM", Locale.EN
 private val SHORT = DateTimeFormatter.ofPattern("d${NBSP}MMM", Locale.ENGLISH)
 private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
-fun euros(amount: Double): String = "€${amount.roundToInt()}"
+fun euros(amount: Double): String = "€${euroCount(amount)}"
+
+fun euroCount(amount: Double): Int = amount.roundToInt()
 
 /** "€44.88" */
 fun cents(amount: Double): String = "€%.2f".format(Locale.ENGLISH, amount)
@@ -68,7 +70,9 @@ fun siteName(url: String): String = url.substringAfter("://").substringBefore("/
 fun ZonedDateTime.time(): String = format(TIME)
 fun ZonedDateTime.day(): String = format(DAY)
 fun ZonedDateTime.dayAndTime(): String = "${day()},$NBSP${time()}"
+fun Trip.arrivalLabel(): String = if (arrive.toLocalDate() == depart.toLocalDate()) arrive.time() else arrive.dayAndTime()
 fun LocalDate.short(): String = format(DAY)
+fun LocalDate.dayAndMonth(): String = format(SHORT)
 
 /** "8–10 Jan", "30 Jan – 1 Feb" or "10 Jan" */
 fun Period.text(): String = when {
@@ -119,6 +123,32 @@ fun Trip.route(): String {
     return if (places.isEmpty()) main.first().changesText() else "via " + places.distinct().let { all ->
         if (all.size == 1) all[0] else all.dropLast(1).joinToString(", ") + " and " + all.last()
     }
+}
+
+/** "other buses" or "trains", for [others] with the same flight as this trip. */
+private fun Trip.kinds(others: List<Trip>, one: Boolean = false): String {
+    fun modes(trips: List<Trip>) = trips.flatMap { trip -> trip.legs.filter { it.isRide }.map { it.mode } }.toSet()
+    val kinds = modes(others)
+    val names = listOf(Mode.BUS to if (one) "bus" else "buses", Mode.TRAIN to if (one) "train" else "trains").filter { it.first in kinds }.joinToString(" and ") { it.second }
+    return if (kinds.any { it in modes(listOf(this)) }) "other $names" else names
+}
+
+/** "Or 3 other buses", or null without [others]. */
+fun Trip.othersText(others: List<Trip>): String? = when {
+    others.isEmpty() -> null
+    legs.count { it.isRide } > 1 -> "Or ${others.size} ${if (others.size == 1) "other choice" else "other choices"} of ${kinds(others).removePrefix("other ")}"
+    else -> "Or ${others.size} ${kinds(others, one = others.size == 1)}"
+}
+
+/** "Other buses for this flight" */
+fun Trip.othersTitle(others: List<Trip>): String =
+    kinds(others).replaceFirstChar { it.uppercase() } + if (legs.filter { it.mode == Mode.FLIGHT }.sumOf { it.changes + 1 } == 1) " for this flight" else " for these flights"
+
+/** When each bus or train runs, and at which stop you change to or from the flight. */
+fun Trip.rideTexts(): List<Pair<String, String>> = legs.mapIndexedNotNull { i, leg ->
+    if (!leg.isRide) return@mapIndexedNotNull null
+    val end = if (leg.arrive.toLocalDate() == leg.depart.toLocalDate()) leg.arrive.time() else leg.arrive.dayAndTime()
+    "${leg.depart.dayAndTime()}$NBSP– $end" to (if (leg.mode == Mode.TRAIN) "Train" else "Bus") + if (i == 0) " to ${leg.to}" else " from ${leg.from}"
 }
 
 /** Airlines name a city, but for these the airport matters: Bergamo is 50 km from Milan. */

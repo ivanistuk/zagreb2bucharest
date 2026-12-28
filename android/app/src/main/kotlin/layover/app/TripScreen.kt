@@ -2,6 +2,7 @@ package layover.app
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -16,14 +17,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -31,20 +37,39 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Duration
+import kotlinx.coroutines.launch
 import layover.Leg
 import layover.Mode
+import layover.Options
+import layover.Trip
 import layover.WizzClub
 
 @Composable
-fun TripScreen(open: OpenTrip, route: String, club: Boolean, onBack: () -> Unit) {
+fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
     val trip = open.trip
+    val club = model.settings.wizzClub
+    val saved = model.savedAs(open)
+    val others = othersOf(model, open)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val context = LocalContext.current
-    Scaffold(topBar = {
-        BackBar(trip.depart.day(), onBack) {
+    val messages = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    Scaffold(snackbarHost = { SnackbarHost(messages) }, topBar = {
+        BackBar(trip.depart.day(), model::back) {
+            IconButton(onClick = {
+                model.toggleSaved()
+                messages.currentSnackbarData?.dismiss()
+                if (saved == null) scope.launch { messages.showSnackbar("Saved at the top of the first screen. Its price is checked again when you open the app.") }
+            }) {
+                Icon(
+                    painterResource(if (saved != null) R.drawable.ic_bookmark else R.drawable.ic_bookmark_border),
+                    contentDescription = if (saved != null) "Remove from saved trips" else "Save this trip",
+                )
+            }
             IconButton(onClick = { context.share("$route, ${trip.depart.day()}", trip.shareText(route, club, open.checked)) }) {
                 Icon(painterResource(R.drawable.ic_share), contentDescription = "Share this trip")
             }
@@ -55,10 +80,13 @@ fun TripScreen(open: OpenTrip, route: String, club: Boolean, onBack: () -> Unit)
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column {
+                if (open.from != null) Text(route, style = MaterialTheme.typography.titleMedium)
                 Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
                 if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", color = muted)
             }
+            val news = listOfNotNull(open.from?.missing?.let { "${it.missingText()}. The price is from before." }, (saved ?: open.from)?.difference(trip, club))
+            news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             trip.legs.forEachIndexed { i, leg ->
                 if (i > 0) trip.pauseBefore(i)?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
@@ -66,7 +94,50 @@ fun TripScreen(open: OpenTrip, route: String, club: Boolean, onBack: () -> Unit)
             }
             trip.ticketsText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             Text(trip.priceNote(open.checked), style = MaterialTheme.typography.bodyMedium, color = muted)
-            if (trip.byTrain) TrainCredit()
+            if (others.isNotEmpty()) Others(trip, others, club) { model.open(it, open.checked) }
+            if (trip.byTrain || others.any { it.byTrain }) TrainCredit()
+        }
+    }
+}
+
+/** The trips with the same flight but other buses or trains. A tight trip has none, because its flight may be booked in another way. */
+@Composable
+private fun othersOf(model: LayoverViewModel, open: OpenTrip): List<Trip> {
+    val found = model.search as? Search.Done
+    val (closer, period, settings) = Triple(model.closer, model.period, model.settings)
+    val options = remember(found, closer, period, settings.wizzClub, settings.hourValue) {
+        found?.let { Options(it.with(closer, period).result.trips, settings.hourValue.toDouble(), settings.wizzClub) }
+    }
+    return if (options == null || open.trip.squeezes.isNotEmpty()) emptyList() else options.besides(open.trip)
+}
+
+@Composable
+private fun Others(trip: Trip, others: List<Trip>, club: Boolean, onOpen: (Trip) -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
+            Text(trip.othersTitle(others), style = MaterialTheme.typography.titleMedium)
+            Text("With the price and travel time of the whole trip", style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            others.forEachIndexed { i, other ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
+                Row(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(other) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for ((times, stop) in other.rideTexts()) Column {
+                            Text(times, style = MaterialTheme.typography.bodyLarge)
+                            Text(stop, style = MaterialTheme.typography.bodySmall, color = muted)
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(other.priceText(club), style = MaterialTheme.typography.titleMedium)
+                        Text(other.travelTime.short(), style = MaterialTheme.typography.bodySmall, color = muted)
+                    }
+                }
+            }
         }
     }
 }

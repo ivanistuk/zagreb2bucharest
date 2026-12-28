@@ -1,3 +1,5 @@
+@file:UseSerializers(DurationText::class, LocalDateText::class, ZonedDateTimeText::class)
+
 package layover
 
 import java.time.Duration
@@ -5,6 +7,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /** The hours when a trip that avoids the night may not be on the move. */
 const val NIGHT_FROM = 1
@@ -16,6 +20,7 @@ const val TAXI = "Taxi"
 enum class Mode { BUS, TRAIN, FLIGHT, TRANSFER }
 
 /** One vehicle within a leg, so a change on the way can be shown. */
+@Serializable
 data class Segment(
     val carrier: String,
     val number: String,
@@ -30,12 +35,15 @@ data class Segment(
 )
 
 /** A price that a railway publishes, last [checked] on its site. The ticket has to be bought at least [daysAhead] days before the ride. */
+@Serializable
 data class Tariff(val checked: LocalDate, val daysAhead: Int)
 
 /** What several flights cost in one booking, and where. */
+@Serializable
 data class Offer(val fare: Double, val url: String)
 
 /** One stage of a trip. [fare] is in EUR for the whole party, before any discount. For a train without a [tariff] it's a guess. */
+@Serializable
 data class Leg(
     val mode: Mode,
     val from: String,
@@ -82,12 +90,15 @@ data class Leg(
 }
 
 /** A stop in a [city] on the way, between a ride and a flight or between two flights. Its [time] leaves out getting to and from the airport and the wait there. */
+@Serializable
 data class Stay(val city: String, val nights: Int, val time: Duration)
 
 /** Less [time] than [usual] at an [airport]: before a flight, or to [change] between two that are booked one by one. */
+@Serializable
 data class Squeeze(val airport: String, val time: Duration, val usual: Duration, val change: Boolean)
 
 /** [stays] has one wherever a ride or a flight follows another. [squeezes] says where there's less time than asked for. */
+@Serializable
 data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = emptyList(), val squeezes: List<Squeeze> = emptyList()) {
     val depart: ZonedDateTime get() = legs.first().depart
     val arrive: ZonedDateTime get() = legs.last().arrive

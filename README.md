@@ -5,8 +5,8 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, tight trips, the lowest price of each weekend and Ryanair's own price for every one of its
-flights are only in the app.
+separate flight tickets, tight trips, saved trips, the lowest price of each weekend, real fares to and from airports and
+Ryanair's own price for every one of its flights are only in the app.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -76,6 +76,14 @@ boarding pass ready.
 only about weekends. Tap one to see only its trips. The app then searches it alone, which takes up to a minute and
 sometimes finds better trips, because Kiwi only lists so many flights per search.
 
+**Show all** lists every flight once, with the bus or train that's best for what an hour is worth to you. If others fit the
+same flight, the trip says how many, and its screen lists them.
+
+**Saved trips:** the bookmark on a trip's screen saves it to the top of the first screen. When you open the app, it checks
+the saved trips whose prices are more than an hour old, which takes a second or two for each. It then says what a trip cost when you
+saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Nothing is checked while the app
+is closed. Guessed train prices stay as they are. A trip leaves the list a day after it's over.
+
 **Age of the prices:** the app shows prices again for up to 6 hours without asking the sites, and says when they were checked.
 "Refresh" checks all of them again, or only those of a weekend if you've opened one. If a site doesn't answer, the
 older price stays and the app says so.
@@ -85,6 +93,13 @@ it's installed. In Ryanair's app, the search is filled in and "Let's go" shows t
 an update of Ryanair's app can break it.
 
 **Share** on a trip's screen sends its times, prices and booking links as a message.
+
+**To and from airports:** for 35 airports, such as Zagreb, Budapest, Vienna and Bucharest, the app has the real fare of the
+usual direct bus or train to the city. If a slower city bus costs less, as in Zagreb, you can save a bit more. The fares are in
+`android/engine/src/main/resources/layover/airport_fares.csv`, with where each one was seen: 15 on the
+site of the operator, the airport or the city, most others in travel guides. For Paris, it's the price planned for 2027. They were checked in
+December 2026, with other currencies converted at the rates of 28 December, and need updating by hand about once a year. For all other airports, the app guesses the price from the distance. Travel times
+are always a guess.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such

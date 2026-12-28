@@ -3,9 +3,11 @@ package layover
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
+import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.Test
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -40,12 +42,18 @@ class LiveTest {
         val result = Planner(flixbus, Kiwi(http), Ryanair(http), trains).search(
             q, { println("${System.currentTimeMillis() - began} ms $it") }, { found, next -> println("${System.currentTimeMillis() - began} ms, ${found.trips.size} trips before $next") })
         println("${System.currentTimeMillis() - began} ms, ${result.trips.size} trips, notes ${result.notes}")
-        for ((nights, trips) in rank(result.trips, 10.0, wizzClub = false, all = false)) for (t in trips) {
+        for ((nights, trips) in Options(result.trips, 10.0, wizzClub = false).ranked(all = false)) for (t in trips) {
             println("$nights nights, €%.2f, %s, %s: %s".format(t.price(false), t.travelTime, t.depart, t.legs.joinToString(" | ") {
                 "${it.mode} ${it.from}-${it.to} ${it.depart.toLocalTime()}-${it.arrive.toLocalTime()} ${it.carrier} ${it.fare}" }))
         }
         for ((name, all) in requests.groupBy { it.first }) {
             println("${all.size} x $name, from ${all.minOf { it.second }} to ${all.maxOf { it.second + it.third }} ms, slowest ${all.maxOf { it.third }} ms, average ${all.map { it.third }.average().toInt()} ms")
+        }
+        val rechecker = Rechecker(flixbus, Kiwi(http), Ryanair(http))
+        for (trip in Options(result.trips, 10.0, wizzClub = false).ranked(all = false).values.map { it.first() }) {
+            val again = rechecker.check(trip, cabinBag = false, Instant.now())
+            println("checked again: €%.2f, now €%.2f, missing: %s".format(trip.price(false), again.trip.price(false), again.missing))
+            assertNull(again.missing)
         }
         println("memory: at most ${ManagementFactory.getMemoryPoolMXBeans().filter { it.type.name == "HEAP" }.sumOf { it.peakUsage.used } / 1_000_000} MB")
         println("by train: " + result.trips.filter { it.byTrain }.groupingBy { "${it.via} ${it.legs.first { l -> l.mode == Mode.TRAIN }.number}" }.eachCount())

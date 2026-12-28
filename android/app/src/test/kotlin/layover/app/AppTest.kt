@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import layover.Leg
 import layover.Mode
 import layover.Offer
+import layover.Recheck
 import layover.Result
 import layover.Segment
 import layover.Squeeze
@@ -316,6 +317,73 @@ class FormatTest {
     @Test
     fun `the Wizz Air link holds route, date and people`() {
         assertEquals("https://www.wizzair.com/en-gb/booking/select-flight/BUD/BBU/2027-02-02/null/2/0/0/null", TO_BANEASA.wizzUrl(2))
+    }
+}
+
+class SavedTripTest {
+    private val bus = Leg(Mode.BUS, "Zagreb", "Budapest Népliget", at(2, 7, 30), at(2, 12, 20), 40.0)
+    private val transfer = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15), at(2, 15, 39), 14.0)
+    private val trip = Trip(listOf(bus, transfer, TO_BANEASA), 2)
+    private val time = Instant.parse("2026-12-28T12:00:00Z")
+    private val saved = SavedTrip("Zagreb → Bucharest", trip, cabinBag = false, savedAt = time, checked = time)
+    private fun priced(fare: Double) = trip.copy(legs = listOf(bus.copy(fare = fare), transfer, TO_BANEASA))
+
+    @Test
+    fun `a saved trip says how its price has changed`() {
+        fun texts(fare: Double) = saved.copy(trip = priced(fare)).let { it.news(false) to it.difference(it.trip, false, ZoneId.of("Europe/Zagreb"))?.plain() }
+        assertEquals("Was €114 when you saved it" to "€12 more than when you saved it on 28 Dec", texts(52.0))
+        assertEquals("Was €114 when you saved it" to "€5 less than when you saved it on 28 Dec", texts(35.0))
+        assertEquals(null to null, texts(40.2))
+        // With the club discount, both prices are lower.
+        assertEquals("€12 more than when you saved it on 28 Dec", saved.copy(first = priced(28.0)).difference(trip, true, ZoneId.of("Europe/Zagreb"))?.plain())
+    }
+
+    @Test
+    fun `a saved trip says what isn't for sale any more`() {
+        fun news(leg: Leg) = saved.with(Recheck(priced(52.0), null, leg), time.plusSeconds(60)).also { assertEquals(time.plusSeconds(60), it.checked) }.news(false)
+        assertEquals("The bus at 07:30 isn't for sale any more", news(bus))
+        assertEquals("The flight at 18:00 isn't for sale any more", news(TO_BANEASA))
+        assertEquals("The flights at 18:40 aren't for sale any more", news(VIA_BERGAMO))
+        assertNull(saved.copy(missing = bus).with(Recheck(trip, time), time).news(false))
+    }
+
+    @Test
+    fun `a saved trip is known by its rides and flights, not by its price or the way to the airport`() {
+        val later = Trip(listOf(bus.copy(fare = 90.0), transfer.copy(depart = at(2, 14)), TO_BANEASA), 2)
+        assertEquals(saved.key, later.savedKey(false))
+        val change = Squeeze("BGY", Duration.ofMinutes(90), Duration.ofMinutes(165), change = true)
+        val others = listOf(later.savedKey(true), later.copy(adults = 1).savedKey(false), later.copy(legs = later.legs.drop(1)).savedKey(false), later.copy(squeezes = listOf(change)).savedKey(false))
+        assertEquals(5, (others + saved.key).toSet().size)
+        // Its flights may be sold together by now, but it's still the one that was saved.
+        assertEquals(others.last(), saved.copy(first = later.copy(squeezes = listOf(change))).with(Recheck(later, time), time).key)
+    }
+
+    @Test
+    fun `a saved trip goes a day after it's over`() {
+        assertEquals(listOf(false, true), listOf(at(2, 7, 29), at(2, 7, 30)).map { saved.hasLeft(it.toInstant()) })
+        assertEquals(listOf(false, true), listOf(at(3, 19, 59), at(3, 20, 1)).map { saved.isOver(it.toInstant()) })
+    }
+
+    @Test
+    fun `saved trips survive saving`() {
+        val all = listOf(saved, saved.copy(trip = priced(52.0), checked = null, missing = bus, cabinBag = true))
+        assertEquals(all, Json.decodeFromString<List<SavedTrip>>(Json.encodeToString(all)))
+    }
+
+    @Test
+    fun `other buses for the same flight are counted and named`() {
+        val train = bus.copy(mode = Mode.TRAIN)
+        fun by(ride: Leg) = Trip(listOf(ride, TO_BANEASA), 1)
+        fun texts(shown: Leg, vararg others: Leg) = others.map(::by).let { by(shown).othersText(it) to by(shown).othersTitle(it) }
+        assertEquals("Or 1 other bus" to "Other buses for this flight", texts(bus, bus))
+        assertEquals("Or 2 trains" to "Trains for this flight", texts(bus, train, train))
+        assertEquals("Or 2 other buses and trains" to "Other buses and trains for this flight", texts(train, bus, train))
+        assertNull(by(bus).othersText(emptyList()))
+        val both = Trip(listOf(bus, VIA_BERGAMO, bus), 1)
+        assertEquals("Or 3 other choices of buses" to "Other buses for these flights", both.othersText(List(3) { both }) to both.othersTitle(listOf(both)))
+        val overnight = train.copy(from = "Budapest Kelenföld", arrive = at(3, 1))
+        assertEquals(listOf("Tue 2 Feb, 07:30 – 12:20" to "Bus to Budapest Népliget", "Tue 2 Feb, 07:30 – Wed 3 Feb, 01:00" to "Train from Budapest Kelenföld"),
+            Trip(listOf(bus, TO_BANEASA, overnight), 1).rideTexts().map { it.first.plain() to it.second })
     }
 }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -58,6 +60,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -84,11 +88,15 @@ fun SearchScreen(model: LayoverViewModel) {
         return
     }
 
+    // Also when coming back to this screen, not only to the app.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.checkSaved() }
+
     Scaffold { insets ->
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (model.savedTrips.isNotEmpty()) SavedTrips(model)
             Text("Where to?", style = MaterialTheme.typography.headlineMedium)
 
             Panel {
@@ -179,7 +187,7 @@ fun SearchScreen(model: LayoverViewModel) {
                 Panel {
                     model.settings.recent.forEachIndexed { i, search ->
                         if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
-                        Field(null, "${search.from?.name} → ${search.to?.name}", search.describe()) { model.start(search) }
+                        Field(null, search.route, search.describe()) { model.start(search) }
                     }
                 }
             }
@@ -191,6 +199,55 @@ fun SearchScreen(model: LayoverViewModel) {
             model.edit { copy(start = start.toString(), end = end.toString()) }
             picking = null
         }
+    }
+}
+
+/** The saved trips at today's prices. Those that leave first are at the top. */
+@Composable
+private fun SavedTrips(model: LayoverViewModel) {
+    val trips = model.savedTrips
+    val club = model.settings.wizzClub
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var all by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Saved trips", style = MaterialTheme.typography.titleMedium)
+        Panel {
+            trips.take(if (all) trips.size else FEW_SAVED).forEachIndexed { i, saved ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
+                SavedRow(saved, club) { model.open(saved) }
+            }
+            if (trips.size > FEW_SAVED) TextButton(onClick = { all = !all }, Modifier.padding(horizontal = 4.dp)) { Text(if (all) "Show fewer" else "Show ${trips.size - FEW_SAVED} more") }
+        }
+        val checked = trips.filter { !it.hasLeft(Instant.now()) }.mapNotNull { it.checked }
+        if (checked.isEmpty() && !model.checking) return@Column
+        val times = if (checked.isEmpty()) "" else (checked.min()..checked.max()).text()
+        // As high as with the button, so that nothing moves when that comes back.
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (model.checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text(
+                if (model.checking) "Checking the prices again" else model.checkProblem?.let { "The prices couldn't be checked again. $it" } ?: times,
+                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = muted,
+            )
+            if (!model.checking) TextButton(onClick = { model.checkSaved(all = true) }) { Text("Check now") }
+        }
+    }
+}
+
+/** How many saved trips fit above the search without getting in its way. */
+private const val FEW_SAVED = 3
+
+@Composable
+private fun SavedRow(saved: SavedTrip, club: Boolean, onClick: () -> Unit) {
+    val trip = saved.trip
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(saved.route, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (saved.missing == null) Text(trip.priceText(club), style = MaterialTheme.typography.titleMedium)
+        }
+        Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyMedium)
+        Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
+        saved.news(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
     }
 }
 

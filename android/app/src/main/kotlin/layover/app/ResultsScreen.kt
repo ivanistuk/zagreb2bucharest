@@ -49,9 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.Duration
 import kotlin.math.roundToInt
+import layover.Options
 import layover.Step
 import layover.Trip
-import layover.rank
 import layover.rankTight
 
 @Composable
@@ -99,7 +99,8 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
     val closer = model.closer
     val search = remember(found, closer, period) { found.with(closer, period) }
     val result = search.result
-    val groups = remember(result, all, club, hourValue) { rank(result.trips, hourValue.toDouble(), club, all) }
+    val options = remember(result, club, hourValue) { Options(result.trips, hourValue.toDouble(), club) }
+    val groups = remember(options, all) { options.ranked(all) }
     val tight = remember(result, club, hourValue) { rankTight(result.tight, result.trips, hourValue.toDouble(), club) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val unit = if (model.settings.form.weekendOnly) "weekend" else "week"
@@ -123,7 +124,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!model.settings.form.cabinBag) FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Discount Club") })
-                        FilterChip(all, { all = !all }, { Text("Show all ${result.trips.size}") })
+                        FilterChip(all, { all = !all }, { Text("Show all ${options.best.size}") })
                     }
                 }
             }
@@ -155,7 +156,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
             if (groups.size > 1 || nights > 0) item(key = "nights $nights") {
                 GroupHeader(if (nights == 0) "Without a night on the way" else "With ${nights(nights)} on the way", "Lodging isn't in the price".takeIf { nights > 0 })
             }
-            items(trips) { trip -> TripCard(trip, club) { model.open(trip, result.checked) } }
+            items(trips) { trip -> TripCard(trip, club, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
         }
         if (tight.isNotEmpty()) {
             item(key = "tight") { GroupHeader("Tight, but cheaper or quicker", "Less time than you asked for. If you miss a flight, you pay for a new one yourself.") }
@@ -212,7 +213,7 @@ private fun Modifier.toTheEdges() = layout { row, space ->
 }
 
 @Composable
-private fun TripCard(trip: Trip, club: Boolean, onClick: () -> Unit) {
+private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,6 +224,7 @@ private fun TripCard(trip: Trip, club: Boolean, onClick: () -> Unit) {
             RouteBar(trip)
             Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyLarge)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium, color = muted)
+            if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
@@ -231,9 +233,6 @@ private fun TripCard(trip: Trip, club: Boolean, onClick: () -> Unit) {
         }
     }
 }
-
-private fun Trip.arrivalLabel(): String =
-    if (arrive.toLocalDate() == depart.toLocalDate()) arrive.time() else arrive.dayAndTime()
 
 /** The trip drawn to scale: bus, flight, and the time in between. */
 @Composable

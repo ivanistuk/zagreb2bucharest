@@ -37,6 +37,13 @@ internal object Hzpp {
     /** The route that joins two cities, in either direction. */
     fun route(a: City, b: City): Route? = ROUTES.find { it.joins(a, b) || it.joins(b, a) }
 
+    /** A [ride] whose price came from here, at what it costs [today]. Any other stays as it is. */
+    fun again(ride: Leg, adults: Int, today: LocalDate): Leg {
+        val route = ROUTES.find { it.url == ride.url && ride.tariff != null } ?: return ride
+        val day = ride.depart.toLocalDate()
+        return ride.copy(fare = route.price(adults, day, today), tariff = route.tariff(day, today))
+    }
+
     class Place(val lat: Double, val lon: Double) {
         fun isIn(city: City) = distanceKm(lat, lon, city.lat, city.lon) <= CITY_KM
     }
@@ -59,12 +66,15 @@ internal object Hzpp {
 
         /** What it takes to get that price on this [ride] with [changes] on the way, or null if HŽPP may not sell it for that. */
         fun tariff(ride: Leg, origin: City, changes: Int, today: LocalDate): Tariff? {
-            val day = ride.depart.toLocalDate()
-            val ahead = daysAhead(day, today)
-            val needed = if (late == null) 0 else if (ahead >= EARLY_DAYS) EARLY_DAYS else 1
             // Trains through the night have fares of their own.
             val listed = from.isIn(origin) && changes <= mostChanges && nightsBetween(ride.depart, ride.arrive) == 0
-            return Tariff(CHECKED, needed).takeIf { listed && ahead >= needed && day <= LAST_DAY }
+            return if (listed) tariff(ride.depart.toLocalDate(), today) else null
+        }
+
+        fun tariff(day: LocalDate, today: LocalDate): Tariff? {
+            val ahead = daysAhead(day, today)
+            val needed = if (late == null) 0 else if (ahead >= EARLY_DAYS) EARLY_DAYS else 1
+            return Tariff(CHECKED, needed).takeIf { ahead >= needed && day <= LAST_DAY }
         }
 
         private fun daysAhead(day: LocalDate, today: LocalDate) = ChronoUnit.DAYS.between(today, day)

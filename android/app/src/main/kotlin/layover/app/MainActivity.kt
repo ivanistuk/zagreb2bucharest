@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -36,13 +37,14 @@ class MainActivity : ComponentActivity() {
 private fun App(model: LayoverViewModel = viewModel()) {
     val search = model.search
     val open = model.openTrip
-    val route = model.settings.form.let { "${it.from?.name} → ${it.to?.name}" }
-    BackHandler(enabled = search != null) { model.back() }
+    val route = model.settings.form.route
+    BackHandler(enabled = search != null || open != null) { model.back() }
     // Keeps the scroll position and "Show all" while a trip is open.
     val screens = rememberSaveableStateHolder()
     when {
+        // Another trip starts at the top.
+        open != null -> key(open.trip.key()) { TripScreen(model, open, open.from?.route ?: route) }
         search == null -> screens.SaveableStateProvider("search") { SearchScreen(model) }
-        open != null -> TripScreen(open, route, model.settings.wizzClub, model::back)
         else -> model.period.let { period ->
             screens.SaveableStateProvider("results ${model.searchCount} ${period?.start}") { ResultsScreen(model, search, period?.text() ?: route) }
         }

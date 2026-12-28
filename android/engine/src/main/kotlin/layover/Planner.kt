@@ -674,7 +674,7 @@ class Planner(
 
         /** Between a city and its airport by bus or train or, when none runs at night, by taxi. */
         private fun transfer(from: String, to: String, start: ZonedDateTime, km: Double, q: Query): Leg {
-            val (minutes, price) = transferEstimate(km)
+            val (minutes, price) = transferEstimate(km, listOf(from, to).find { it in Airports.all })
             val leg = Leg(Mode.TRANSFER, from, to, start, start.plusMinutes(minutes), price * q.adults)
             if (price == 0.0 || start.toLocalTime() >= FIRST_BUS || listOf(from, to).any { Airports[it]?.nightBus == true }) return leg
             return leg.copy(fare = taxiEstimate(km) * ((q.adults + TAXI_SEATS - 1) / TAXI_SEATS), carrier = TAXI)

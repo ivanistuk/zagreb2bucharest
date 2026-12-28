@@ -4,6 +4,7 @@ import java.text.Normalizer
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -52,6 +53,12 @@ object Airports {
     internal val nightBuses = setOf(
         "AMS", "ARN", "ATH", "BBU", "BCN", "BER", "BUD", "CDG", "CIA", "CPH", "HEL", "LGW", "LHR", "LIS", "LTN", "MAD", "ORY", "OTP", "SKG", "VIE",
     )
+
+    /**
+     * What the usual direct bus or train to the city costs per person in EUR, for the most useful airports. Checked in
+     * December 2026 and converted at that day's rates, so it needs updating by hand about once a year.
+     */
+    internal val fares: Map<String, CityFare> by lazy { table("airport_fares.csv") { f -> f[0] to CityFare(f[1].toDouble(), f[2].toDouble()) }.toMap() }
 
     internal val zones: Map<String, String> = """
         AL Europe/Tirane|AM Asia/Yerevan|AT Europe/Vienna|AZ Asia/Baku|BA Europe/Sarajevo|BE Europe/Brussels
@@ -123,12 +130,21 @@ fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     return 12742 * asin(sqrt(a))
 }
 
+/** A [price] per person between an airport and the centre of its city, [km] away. */
+internal data class CityFare(val km: Double, val price: Double) {
+    /** Whether a place at that distance is in the same city. Milan's fare is no help in Bergamo, next to the airport. */
+    fun covers(distance: Double) = abs(distance - km) <= maxOf(3.0, km / 4)
+}
+
 data class Transfer(val minutes: Long, val pricePerPerson: Double)
 
-/** A rough guess for public transport between a bus stop or city centre and an airport [km] away. */
-fun transferEstimate(km: Double): Transfer =
+/**
+ * A rough guess for public transport between a bus stop or city centre and an airport [km] away. If it's known which
+ * [airport] and what people pay there, the price is a real one.
+ */
+fun transferEstimate(km: Double, airport: String? = null): Transfer =
     if (km < 3) Transfer(10, 0.0) // the bus stops at the airport itself
-    else Transfer((15 + 1.8 * km).roundToLong(), ((1.5 + 0.17 * km) * 10).roundToInt() / 10.0)
+    else Transfer((15 + 1.8 * km).roundToLong(), Airports.fares[airport]?.takeIf { it.covers(km) }?.price ?: (((1.5 + 0.17 * km) * 10).roundToInt() / 10.0))
 
 /**
  * Roughly what a taxi to or from an airport [km] away costs, for up to [TAXI_SEATS] people. Fitted to the fares

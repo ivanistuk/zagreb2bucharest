@@ -30,11 +30,15 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 interface GroundSource {
     suspend fun findCities(text: String): List<City>
     suspend fun reachable(city: City): List<City>
     suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg>
+
+    /** A [ride] from an earlier search at its price now, or null if it isn't for sale any more. */
+    suspend fun again(ride: Leg, adults: Int): Leg?
 }
 
 interface FlightSource {
@@ -127,6 +131,15 @@ class FlixBus(private val http: Http) : GroundSource {
                 }
         }
 
+    override suspend fun again(ride: Leg, adults: Int): Leg? {
+        val link = ride.url.toHttpUrlOrNull()
+        fun city(key: String, stop: String) = link?.queryParameter(key)?.let { City(it, stop, "", 0.0, 0.0) }
+        val from = city("departureCity", ride.from) ?: return null
+        val to = city("arrivalCity", ride.to) ?: return null
+        fun Leg.key() = listOf(this.from, this.to, depart.toInstant(), arrive.toInstant())
+        return rides(from, to, ride.depart.toLocalDate(), adults).filter { it.key() == ride.key() }.minByOrNull { it.fare }?.let { ride.copy(fare = it.fare) }
+    }
+
     private fun position(c: JsonObject): Pair<Double, Double> {
         val at = c.getValue("location").jsonObject
         return at.getValue("lat").jsonPrimitive.double to at.getValue("lon").jsonPrimitive.double
@@ -197,12 +210,13 @@ class Kiwi(private val http: Http) : FlightSource {
     override suspend fun together(leg: Leg, q: Query): Offer? {
         val day = leg.depart.toLocalDate()
         val ends = listOf(leg.from, leg.to).map { listOf(Airports[it] ?: return null) }
-        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via = leg.segments.dropLast(1).map { it.to })
+        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via = leg.segments.dropLast(1).map { it.to }, hour = leg.depart.hour)
             .firstOrNull { it.flights == leg.flights }?.let { Offer(it.fare, it.url) }
     }
 
     private suspend fun search(
         from: List<Airport>, to: List<Airport>, start: LocalDate, end: LocalDate, q: Query, changes: Int, sort: String, via: List<String> = emptyList(),
+        hour: Int? = null,
     ): List<Leg> {
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -222,7 +236,10 @@ class Kiwi(private val http: Http) : FlightSource {
                     if (via.isNotEmpty()) put("stopover_airports", via.joinToString(","))
                     if (q.cabinBag) putJsonArray("adults_hand_bags") { repeat(q.adults) { add(1) } } // sorts by the price with them, too
                     if (q.weekendOnly) put("fly_days", "5,6,0")
-                    if (q.avoidNight) { // or night flights could fill the page
+                    if (hour != null) { // or a day with many flights wouldn't list them all
+                        put("dtime_from", hour)
+                        if (hour < 23) put("dtime_to", hour + 1)
+                    } else if (q.avoidNight) { // or night flights could fill the page
                         put("dtime_from", NIGHT_TO + q.airportMinutes / 60)
                         put("atime_from", NIGHT_TO)
                         put("allow_overnight_stopovers", false)

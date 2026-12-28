@@ -35,6 +35,8 @@ data class Form(
     val avoidNight: Boolean = false,
     val cabinBag: Boolean = false,
 ) {
+    /** "Zagreb → Bucharest" */
+    val route: String get() = "${from?.name} → ${to?.name}"
     val startDate: LocalDate get() = LocalDate.parse(start)
     val endDate: LocalDate get() = LocalDate.parse(end)
 
@@ -83,7 +85,17 @@ class Store(context: Context) {
 
     fun save(settings: Settings) = prefs.edit { putString(KEY, json.encodeToString(settings)) }
 
+    /** Kept apart from the settings, so that neither is lost if the other can't be read. */
+    fun loadTrips(): List<SavedTrip> = try {
+        prefs.getString(TRIPS, null)?.let { json.decodeFromString<List<SavedTrip>>(it) }.orEmpty()
+    } catch (_: SerializationException) {
+        emptyList()
+    }
+
+    fun saveTrips(trips: List<SavedTrip>) = prefs.edit { putString(TRIPS, json.encodeToString(trips)) }
+
     private companion object {
         const val KEY = "settings"
+        const val TRIPS = "trips"
     }
 }
