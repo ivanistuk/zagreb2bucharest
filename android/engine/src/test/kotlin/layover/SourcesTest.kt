@@ -88,26 +88,9 @@ class KiwiTest {
             200 to page((busy.ifEmpty { if ("SPU" in from) listOf(itinerary(START, "SPU")) else emptyList() }).take(15))
         })
         val legs = kiwi.direct(airports("LJU", "BUD", "SPU", "VIE"), airports("BBU"), Query(ZAG, BUH, START, START.plusDays(19)), true)
-        assertEquals(listOf("LJU,BUD,SPU,VIE", "BUD", "BUD", "VIE", "VIE", "LJU,SPU"), asked)
-        assertEquals(20, legs.count { it.from == "BUD" }) // every day, though a page holds 15
+        assertEquals(listOf("LJU,BUD,SPU,VIE", "BUD", "VIE", "LJU,SPU"), asked)
+        assertEquals(15, legs.count { it.from == "BUD" }) // a full page of its own
         assertEquals(1, legs.count { it.from == "SPU" }) // not hidden by the busy ones
-    }
-
-    @Test
-    fun `a long range takes longer periods, not more searches`() = runBlocking {
-        suspend fun periods(days: Long): List<Long> {
-            val asked = mutableListOf<Long>()
-            val kiwi = Kiwi(http { body, _ ->
-                val a = arguments(body)
-                asked += day(a.str("departureDateTo")).toEpochDay() - day(a.str("departureDate")).toEpochDay() + 1
-                200 to page(List(15) { itinerary(START) })
-            })
-            kiwi.direct(airports("BUD"), airports("BBU"), Query(ZAG, BUH, START, START.plusDays(days - 1)), true)
-            return asked.drop(1) // the first covers the whole range, to see which airports are busy
-        }
-        assertEquals(listOf(14L, 14L), periods(28))
-        assertEquals(listOf(14L, 14L, 14L, 14L), periods(56))
-        assertEquals(listOf(83L, 83L, 83L, 81L), periods(330))
     }
 
     @Test

@@ -6,8 +6,6 @@ import java.time.OffsetDateTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
-import kotlin.math.ceil
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.serialization.json.Json
@@ -138,7 +136,8 @@ class Kiwi(private val http: Http) : FlightSource {
 
     /**
      * One search covers all airports. If its page is full, the airports on it
-     * get their own searches, and the rest are searched again without them.
+     * get a search of their own, and the rest are searched again without them.
+     * It stops there, because after about a dozen quick searches Kiwi refuses every other one.
      */
     override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean): List<Leg> {
         val side = if (varyOrigins) from else to
@@ -147,27 +146,19 @@ class Kiwi(private val http: Http) : FlightSource {
         }
         var pending = side
         val legs = mutableListOf<Leg>()
-        suspend fun ask(some: List<Airport>, start: LocalDate, end: LocalDate): List<Leg> =
-            search(if (varyOrigins) some else from, if (varyOrigins) to else some, start, end, q, 0, "price")
-                .also { legs += it }
-
         val first = q.days.firstOrNull() ?: return emptyList()
         val last = q.days.last()
-        // A longer range gets longer periods, not more searches.
-        val period = maxOf(PERIOD, ceil((ChronoUnit.DAYS.between(first, last) + 1.0) / MOST_PERIODS).toLong())
+        suspend fun ask(some: List<Airport>): List<Leg> =
+            search(if (varyOrigins) some else from, if (varyOrigins) to else some, first, last, q, 0, "price")
+                .also { legs += it }
+
         while (pending.isNotEmpty() && from.isNotEmpty() && to.isNotEmpty()) {
-            val page = ask(pending, first, last)
+            val page = ask(pending)
             if (page.size < PAGE) break
             val busy = page.map { if (varyOrigins) it.from else it.to }.toSet()
             // Asked for Venice, Kiwi also offers Treviso. If that's all it does, Venice counts as searched, or this would never end.
             val done = pending.filter { it.iata in busy }.ifEmpty { listOf(pending.minBy { a -> busy.minOf { a.kmTo(it) } }) }
-            for (airport in done) {
-                var day = first
-                while (day <= last) {
-                    ask(listOf(airport), day, minOf(last, day.plusDays(period - 1)))
-                    day = day.plusDays(period)
-                }
-            }
+            for (airport in done) ask(listOf(airport))
             pending = pending - done.toSet()
         }
         return legs.distinctBy { Triple(it.from, it.number, it.depart) }
@@ -260,8 +251,6 @@ class Kiwi(private val http: Http) : FlightSource {
     private companion object {
         const val PAGE = 15 // the most results one search returns, cheapest first
         const val MOST_AIRPORTS = 25 // Kiwi refuses longer lists
-        const val PERIOD = 14L // days per search for an airport with many flights
-        const val MOST_PERIODS = 4
     }
 }
 

@@ -1,6 +1,7 @@
 package layover
 
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -69,6 +70,8 @@ object Airports {
         return fields.map { it.toString() }
     }
 }
+
+internal val City.zone: ZoneId get() = Airports.zones[country]?.let(ZoneId::of) ?: ZoneOffset.UTC
 
 fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     val p1 = Math.toRadians(lat1)

@@ -6,7 +6,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -166,8 +165,6 @@ class Transitous(
         val inMonth = start.withDayOfMonth(8).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY))
         return if (inMonth > today()) inMonth else today().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
     }
-
-    private val City.zone: ZoneId get() = Airports.zones[country]?.let(ZoneId::of) ?: ZoneOffset.UTC
 
     private data class Point(val lat: Double, val lon: Double)
 

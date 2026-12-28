@@ -134,7 +134,7 @@ data class Query(
     val delayMinutes: Long = 45,
     val valuePerHour: Double = 10.0,
     /** How many flights to look up buses for. */
-    val details: Int = 30,
+    val details: Int = 45,
     /** Trips that leave before this moment are gone. */
     val now: Instant = Instant.MIN,
 ) {

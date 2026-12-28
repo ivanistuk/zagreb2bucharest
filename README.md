@@ -34,7 +34,7 @@ The fares are part of the app, so they need updating by hand: compare the table 
 `android/engine/src/main/kotlin/layover/Hzpp.kt` with the railway's pages, then change the dates in it. For trips after
 11 December 2027, when the timetable changes, the app writes "about" with these fares too, until someone updates them.
 
-Night trains may take longer than your longest ride. Trains come last in a search, because
+Night trains may take longer than your longest ride. Trains often show up last in a search, because
 Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 10 train searches per
 trip search, and assumes that trains run alike on all workdays and on both weekend days.
 

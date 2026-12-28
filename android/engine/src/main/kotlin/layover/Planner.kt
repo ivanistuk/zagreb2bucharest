@@ -35,7 +35,7 @@ data class Candidate(val flight: Leg, val rideFirst: Hub? = null, val rideLast: 
  * Finds one-way trips: straight there, or a bus or train combined with a flight.
  *
  * Flights through every layover city are compared first. Buses and trains are
- * looked up only for the best-looking ones. Trains take longest, so they come last.
+ * looked up only for the best-looking ones, at the same time.
  */
 class Planner(
     private val ground: GroundSource,
@@ -66,10 +66,8 @@ class Planner(
         val viaHubs = shortlist(candidates, q).map { async { assemble(it, q, rides) } }
         val direct = nearHome.await().near().any { it.id == q.destination.id } && q.minNights == 0
         val byBus = if (direct) q.days.map { day -> async { rides.straight(day, byTrain = false) } } else emptyList()
-        val trips = tidy((viaHubs + byBus).awaitAll().flatten(), q)
-
-        val byTrain = if (withTrains) {
-            onPartial(Result(trips, notes.list()))
+        val byTrain = async {
+            if (!withTrains) return@async emptyList()
             // Trains run alike on most days and cost about the same, so a few days are enough.
             val direct = railHome.await().any { it.id == q.destination.id } && q.minNights == 0
             val straight = if (direct) q.days.take(3).flatMap { rides.straight(it, byTrain = true) } else emptyList()
@@ -77,10 +75,10 @@ class Planner(
             val railLast = hubs(railAway.await(), home + away, byTrain = true)
             straight + railCandidates(q, home, away, railFirst, railLast, first + last, candidates, notes)
                 .let { shortlist(it, q) }.flatMap { assemble(it, q, rides) } // best first, as only so many are looked up
-        } else {
-            emptyList()
         }
-        val all = tidy(trips + byTrain, q)
+        val trips = tidy((viaHubs + byBus).awaitAll().flatten(), q)
+        if (withTrains && !byTrain.isCompleted) onPartial(Result(trips, notes.list()))
+        val all = tidy(trips + byTrain.await(), q)
 
         // One site that can't be found may be gone for good, so that alone doesn't end the search.
         if (all.isEmpty() && notes.offline) throw OfflineException()
@@ -156,7 +154,7 @@ class Planner(
 
         c.rideFirst?.let { hub ->
             return hub.stops.flatMap { stop ->
-                gaps.map { flight.depart.toLocalDate().minusDays(it) }.filter { it in q.start..q.end }
+                gaps.map { flight.depart.toLocalDate().minusDays(it) }.filter { it in q.start..q.end && couldConnect(it, stop, c, q) }
                     .flatMap { day -> rides.trips(q.origin, stop.city, day, hub.byTrain) { ride ->
                         val move = transfer(stop.city.name, a.iata, ride.arrive, stop.km, q)
                         val ready = move.arrive.plusMinutes(q.delayMinutes + q.airportMinutes)
@@ -170,7 +168,7 @@ class Planner(
         }
         c.rideLast?.let { hub ->
             return hub.stops.flatMap { stop ->
-                gaps.map { flight.arrive.toLocalDate().plusDays(it) }.filter { it in q.start..q.end }
+                gaps.map { flight.arrive.toLocalDate().plusDays(it) }.filter { it in q.start..q.end && couldConnect(it, stop, c, q) }
                     .flatMap { day -> rides.trips(stop.city, q.destination, day, hub.byTrain) { ride ->
                         val move = transfer(b.iata, stop.city.name, flight.arrive.plusMinutes(EXIT_MINUTES), stop.km, q)
                         if (move.arrive.plusMinutes(q.delayMinutes) > ride.depart) null
@@ -261,6 +259,8 @@ class Planner(
         private const val NO_FLIGHTS = "Some flights are missing"
         private const val NO_BUSES = "Buses are missing"
         private const val EXIT_MINUTES = 30L // from landing to leaving the airport
+        private const val LISTED_UNTIL = 3 // FlixBus lists a day's buses until at least this hour of the next morning
+        private const val MINUTES_PER_DAY = 24 * 60L
 
         private fun localAirports(city: City) = Airports.near(city.lat, city.lon, HOME_AIRPORT_KM).map { it.first }
 
@@ -311,6 +311,29 @@ class Planner(
                 c.rideFirst?.let { leave.minusMinutes(ride(it)) } ?: leave,
                 c.rideLast?.let { out.arrive.plusMinutes(ride(it)) } ?: out.arrive, q,
             )
+        }
+
+        /** Whether any ride listed for [day] could connect to the flight and suit the nights and dates, so that it's worth a search. */
+        private fun couldConnect(day: LocalDate, stop: Hub.Stop, c: Candidate, q: Query): Boolean {
+            val flight = c.flight
+            val train = c.hub?.byTrain == true
+            val from = if (c.rideFirst != null) q.origin else stop.city
+            // A day's list of buses goes on into the next morning, so the earliest ones needn't be looked up twice.
+            val first = day.atTime(if (train || day == q.start) 0 else LISTED_UNTIL, 0).atZone(from.zone)
+            val last = day.plusDays(1).atTime(if (train) 0 else LISTED_UNTIL, 0).atZone(from.zone)
+            val quickest = first.plusMinutes(if (train) 0 else stop.city.rideMinutes.toLong())
+            val slowest = last.plusMinutes(if (train) MINUTES_PER_DAY else (q.maxRideHours * 60).toLong())
+            val change = q.delayMinutes + transferEstimate(stop.km).minutes
+            return if (c.rideFirst != null) {
+                val arrive = quickest.withZoneSameInstant(flight.depart.zone)
+                arrive.plusMinutes(change + q.airportMinutes) <= flight.depart && nightsBetween(arrive, flight.depart) >= q.minNights &&
+                    nightsBetween(slowest.withZoneSameInstant(flight.depart.zone), flight.depart) <= q.maxNights &&
+                    inDates(day.atTime(23, 59).atZone(from.zone), flight.arrive, q)
+            } else {
+                flight.arrive.plusMinutes(EXIT_MINUTES + change) <= last && nightsBetween(flight.arrive, last) >= q.minNights &&
+                    nightsBetween(flight.arrive, first) <= q.maxNights &&
+                    inDates(flight.depart, quickest.withZoneSameInstant(q.destination.zone), q)
+            }
         }
 
         internal fun allowed(trip: Trip, q: Query): Boolean {

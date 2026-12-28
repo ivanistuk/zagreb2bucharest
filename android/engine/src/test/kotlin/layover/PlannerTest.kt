@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 
 private val CET = ZoneId.of("Europe/Zagreb")
@@ -31,10 +32,11 @@ private fun trip(price: Double, hours: Long, start: ZonedDateTime = at(FRIDAY, "
 private fun query(change: Query.() -> Query = { this }) = Query(ZAGREB, BUCHAREST, MONDAY, MONDAY.plusDays(6)).change()
 
 private class FakeGround(val rides: List<Leg>, val error: SourceException? = null) : GroundSource {
+    val asked = mutableListOf<LocalDate>()
     override suspend fun findCities(text: String) = listOf(ZAGREB)
     override suspend fun reachable(city: City) = if (error != null) throw error else if (city == ZAGREB) listOf(BUDAPEST) else emptyList()
     override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) =
-        rides.filter { from == ZAGREB && to == BUDAPEST && it.depart.toLocalDate() == day }
+        rides.filter { from == ZAGREB && to == BUDAPEST && it.depart.toLocalDate() == day }.also { asked += day }
 }
 
 private class FakeFlights(val legs: List<Leg>, val error: SourceException? = null) : FlightSource {
@@ -54,7 +56,7 @@ private class FakeFares(val legs: List<Leg> = emptyList()) : FareFinder {
 private class FakeTrains(val cities: List<City>, val rides: List<Leg>, val homeOnly: Boolean = true) : TrainSource {
     val asked = mutableListOf<LocalDate>()
     override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query) = if (arriving && homeOnly) emptyList() else cities
-    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = rides.filter { it.depart.toLocalDate() == day }.also { asked += day }
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = rides.filter { it.depart.toLocalDate() == day }.also { asked += day; delay(1000) }
 }
 
 private suspend fun search(rides: List<Leg>, flights: List<Leg>, fares: List<Leg> = emptyList(), q: Query = query()) =
@@ -163,6 +165,22 @@ class PlannerTest {
         assertEquals(listOf(Mode.BUS), early!!.trips.map { it.legs.first().mode })
         assertEquals(10, trains.asked.size)
         assertEquals(11, result.trips.size)
+    }
+
+    @Test
+    fun `buses are looked up only for days that could connect`() = runTest {
+        suspend fun asked(start: String, end: String, change: Query.() -> Query): Set<LocalDate> {
+            val ground = FakeGround(emptyList())
+            Planner(ground, FakeFlights(listOf(flight(FRIDAY, start, end))), FakeFares()).search(query(change))
+            return ground.asked.toSet()
+        }
+        val day = FRIDAY.minusDays(1)
+        assertEquals(setOf(FRIDAY, day), asked("18:00", "19:30") { this })
+        // Only a bus from the evening before gets there in time.
+        assertEquals(setOf(day), asked("08:00", "09:30") { this })
+        assertEquals(setOf(day, day.minusDays(1)), asked("08:00", "09:30") { copy(maxNights = 1) })
+        assertEquals(setOf(day, day.minusDays(1)), asked("18:00", "19:30") { copy(minNights = 1, maxNights = 1) })
+        assertEquals(setOf(FRIDAY), asked("18:00", "19:30") { copy(start = FRIDAY) })
     }
 
     @Test
