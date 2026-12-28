@@ -48,9 +48,9 @@ class LiveTest {
             println("${all.size} x $name, from ${all.minOf { it.second }} to ${all.maxOf { it.second + it.third }} ms, slowest ${all.maxOf { it.third }} ms, average ${all.map { it.third }.average().toInt()} ms")
         }
         println("memory: at most ${ManagementFactory.getMemoryPoolMXBeans().filter { it.type.name == "HEAP" }.sumOf { it.peakUsage.used } / 1_000_000} MB")
-        println("by train: " + result.trips.filter { it.estimated }.groupingBy { "${it.via} ${it.legs.first { l -> l.mode == Mode.TRAIN }.number}" }.eachCount())
+        println("by train: " + result.trips.filter { it.byTrain }.groupingBy { "${it.via} ${it.legs.first { l -> l.mode == Mode.TRAIN }.number}" }.eachCount())
         assertTrue(result.trips.any { it.via == "Budapest" })
         assertTrue(result.notes.isEmpty())
-        assertTrue(trains == null || result.trips.any { it.estimated })
+        assertTrue(trains == null || result.trips.any { it.byTrain })
     }
 }

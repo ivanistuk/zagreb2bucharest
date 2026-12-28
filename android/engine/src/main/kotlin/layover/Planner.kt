@@ -70,7 +70,7 @@ class Planner(
 
         val byTrain = if (withTrains) {
             onPartial(Result(trips, notes.list()))
-            // Trains run alike on most days and their price is a guess, so a few days are enough.
+            // Trains run alike on most days and cost about the same, so a few days are enough.
             val direct = railHome.await().any { it.id == q.destination.id } && q.minNights == 0
             val straight = if (direct) q.days.take(3).flatMap { rides.straight(it, byTrain = true) } else emptyList()
             val railFirst = hubs(railHome.await(), home + away, byTrain = true)

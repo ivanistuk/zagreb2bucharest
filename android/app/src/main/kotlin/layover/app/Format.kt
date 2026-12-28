@@ -15,10 +15,24 @@ import layover.Trip
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
 fun euros(amount: Double): String = "€${amount.roundToInt()}"
-/** Train prices are only a guess, so a trip with one says so. */
+
+/** Most train prices are only a guess, so a trip with one says so. */
 fun Trip.priceText(wizzClub: Boolean): String = (if (estimated) "about " else "") + euros(price(wizzClub))
+
+/** Where the price of a train comes from, and what it takes to get it. */
+fun Leg.trainPriceText(): String {
+    val known = tariff
+        ?: return "The price is a guess${if (segments.any { it.sleeper }) ", with a couchette" else ""}. The real one can differ a lot, so check it before booking the flight."
+    val inTime = when (known.daysAhead) {
+        0 -> ""
+        1 -> " Buy it by the day before. There are only so many tickets at this price."
+        else -> " Buy it at least ${known.daysAhead} days ahead. There are only so many tickets at this price."
+    }
+    return "This is the Croatian railway's fare, last checked on ${known.checked.format(DATE)}.$inTime It's sold at HŽPP's international ticket offices, not on the train."
+}
 
 /** "hzpp.hr" */
 fun siteName(url: String): String = url.substringAfter("://").substringBefore("/").removePrefix("www.")

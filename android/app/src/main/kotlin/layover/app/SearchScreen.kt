@@ -129,7 +129,7 @@ fun SearchScreen(model: LayoverViewModel) {
                 if (model.hasTrains) {
                     HorizontalDivider(Modifier.padding(start = 16.dp))
                     val night = if (form.avoidNight) "" else " Night trains may take longer than your limit."
-                    SwitchRow("Trains", "Real times, but prices are estimates.$night", form.trains) { model.edit { copy(trains = it) } }
+                    SwitchRow("Trains", "Real times, but most prices are estimates.$night", form.trains) { model.edit { copy(trains = it) } }
                 }
                 HorizontalDivider(Modifier.padding(start = 16.dp))
                 SwitchRow("No night travel", "Nothing on the move from 1:00 to 5:00, not even on the way to an airport", form.avoidNight) {

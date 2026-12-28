@@ -8,6 +8,9 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -266,14 +269,14 @@ class TransitousTest {
     private val munich = City("muc", "Munich", "DE", 48.140, 11.558)
     private var asked = mutableListOf<HttpUrl>()
 
-    private fun transitous(answer: (HttpUrl) -> String): Transitous {
+    private fun transitous(today: LocalDate = LocalDate.of(2026, 12, 24), answer: (HttpUrl) -> String): Transitous {
         val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             synchronized(asked) { asked += chain.request().url }
             assertEquals("layover/1 (+https://example.com)", chain.request().header("User-Agent"))
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
                 .body((if (chain.request().url.encodedPath.endsWith("/stops")) stops(chain.request().url) else answer(chain.request().url)).toResponseBody("application/json".toMediaType())).build()
         }).build()
-        return Transitous(Http(DiskCache(null), client, pause = Duration.ZERO), "layover/1 (+https://example.com)") { LocalDate.of(2026, 12, 24) }
+        return Transitous(Http(DiskCache(null), client, pause = Duration.ZERO), "layover/1 (+https://example.com)") { today }
     }
 
     /** A busy suburban stop in the middle, and the main station 1 km north of it. */
@@ -285,10 +288,10 @@ class TransitousTest {
             {"name":"Main","lat":${lat + 0.009},"lon":${(east + west) / 2},"importance":0.1,"modes":["LONG_DISTANCE"]}]"""
     }
 
-    private fun part(mode: String, name: String, from: String, start: String, to: String, end: String) = """
+    private fun part(mode: String, name: String, from: String, start: String, to: String, end: String, at: City = ZAG) = """
         {"mode":"$mode","agencyName":"HŽ","agencyUrl":"https://www.hzpp.hr/","displayName":"$name","cancelled":false,
         "scheduledStartTime":"2027-02-${start}:00Z","scheduledEndTime":"2027-02-${end}:00Z",
-        "from":{"name":"$from","tz":"Europe/Belgrade"},"to":{"name":"$to","tz":"Europe/Vienna"}}"""
+        "from":{"name":"$from","tz":"Europe/Belgrade"},"to":{"name":"$to","tz":"Europe/Vienna","lat":${at.lat},"lon":${at.lon}}}"""
     private fun plan(vararg itineraries: List<String>) = """{"itineraries":[${itineraries.joinToString(",") { """{"legs":[${it.joinToString(",")}]}""" }}]}"""
 
     @Test
@@ -304,10 +307,60 @@ class TransitousTest {
         val leg = transitous { plan(direct, slower, direct) }.rides(ZAG, graz, START, 2).single()
         assertEquals("Zagreb to Graz Hbf, EC 78", "${leg.from} to ${leg.to}, ${leg.number}")
         assertEquals("07:09 to 11:33", "${leg.depart.toLocalTime()} to ${leg.arrive.toLocalTime()}")
-        assertEquals(2 * trainEstimate(distanceKm(ZAG.lat, ZAG.lon, graz.lat, graz.lon), false), leg.fare)
-        assertEquals("https://www.hzpp.hr/", leg.url)
         val plan = asked.single { it.encodedPath.endsWith("/plan") }
         assertEquals(ZAG.lat + 0.009, plan.queryParameter("fromPlace")!!.substringBefore(",").toDouble(), 1e-6) // the main station
+    }
+
+    private suspend fun ride(from: City, to: City, adults: Int = 1, daysAhead: Long = 30, changes: Int = 0, start: String = "01T06:09", end: String = "01T10:33"): Leg {
+        val parts = List(changes) { part("REGIONAL_RAIL", "R $it", "A", start, "B", start) } + part("LONG_DISTANCE", "EC 78", "A", start, "B", end, to)
+        return transitous(START.minusDays(daysAhead)) { plan(parts) }.rides(from, to, START, adults).single()
+    }
+
+    @Test
+    fun `trains from Croatia cost what HŽPP publishes`() = runBlocking {
+        val ljubljana = City("lj", "Ljubljana", "SI", 46.0569, 14.5058)
+        val maribor = City("mb", "Maribor", "SI", 46.5547, 15.6459)
+        val early = ride(ZAG, graz, adults = 2, daysAhead = 3)
+        assertEquals(45.6 to 3, early.fare to early.tariff?.daysAhead)
+        assertEquals("https://hzpp.hr/en/international/graz", early.url)
+        for (days in 1L..2L) assertEquals(24.2 to 1, ride(ZAG, graz, daysAhead = days).let { it.fare to it.tariff?.daysAhead })
+        assertEquals(listOf(9.0, 15.2, 30.3, 30.3 + 25.3), listOf(1, 2, 5, 9).map { ride(ZAG, ljubljana, adults = it).fare }) // group tickets
+        assertEquals(0, ride(ZAG, ljubljana, daysAhead = 0).tariff?.daysAhead)
+        assertNotNull(ride(ZAG, maribor, changes = 1).tariff)
+        assertNotNull(ride(ZAG, graz, start = "01T03:53", end = "01T08:22").tariff) // leaves at 4:53
+        assertFalse(Trip(listOf(early), 2).estimated)
+    }
+
+    @Test
+    fun `a hop within Budapest isn't a change on the way`() = runBlocking {
+        val budapest = City("bud", "Budapest", "HU", 47.474, 19.099)
+        val kelenfold = City("", "", "", 47.464, 19.020)
+        val zidaniMost = City("", "", "", 46.085, 15.169)
+        for ((change, tariff) in listOf(kelenfold to 0, zidaniMost to null)) {
+            val leg = transitous { plan(listOf(
+                part("LONG_DISTANCE", "IC 201", "Zagreb", "01T14:57", "Change", "01T21:16", change), part("LONG_DISTANCE", "EC 343", "Change", "01T21:18", "Budapest-Keleti", "01T21:35", budapest),
+            )) }.rides(ZAG, budapest, START, 1).single()
+            assertEquals(Triple(30.6, 1, tariff), Triple(leg.fare, leg.changes, leg.tariff?.daysAhead))
+        }
+    }
+
+    @Test
+    fun `HŽPP's fare is only a guess for other trains, days and directions`() = runBlocking {
+        val others = listOf(
+            ride(graz, ZAG), ride(ZAG, graz, changes = 1), ride(ZAG, munich, start = "01T18:22", end = "02T04:50"),
+            transitous(LocalDate.of(2027, 12, 1)) { plan(listOf(part("LONG_DISTANCE", "EC 78", "A", "01T06:09", "B", "01T10:33").replace("2027-02", "2028-02"))) }
+                .rides(ZAG, graz, LocalDate.of(2028, 2, 1), 1).single(),
+        )
+        assertEquals(listOf(22.8, 22.8, 54.4, 22.8), others.map { it.fare })
+        val today = ride(ZAG, graz, daysAhead = 0)
+        assertEquals(24.2, today.fare)
+        for (leg in others + today) {
+            assertNull(leg.tariff)
+            assertEquals("https://www.hzpp.hr/", leg.url)
+            assertTrue(Trip(listOf(leg), 1).let { it.estimated && it.byTrain })
+        }
+        val linz = City("far", "Linz", "AT", 48.306, 14.286)
+        assertEquals(2 * trainEstimate(distanceKm(ZAG.lat, ZAG.lon, linz.lat, linz.lon), false), ride(ZAG, linz, adults = 2).fare)
     }
 
     @Test
@@ -332,6 +385,7 @@ class TransitousTest {
         }
         val found = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6)))
         assertEquals(listOf("Graz 300 false", "Munich 900 true"), found.map { "${it.name} ${it.rideMinutes} ${it.overnight}" })
+        assertEquals(22.8, found.first().priceHint)
         assertEquals(3, asked.count { "one-to-many" in it.encodedPath })
         val byDay = source.reachable(ZAG, listOf(graz, linz, munich), arriving = false, Query(ZAG, BUH, START, START.plusDays(6), avoidNight = true))
         assertEquals(listOf("Graz"), byDay.map { it.name })

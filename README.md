@@ -7,7 +7,7 @@ There are two versions: an Android app in [android/](android/), and a command-li
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
-Wizz Air or Transitous.
+Wizz Air, Transitous or HŽPP.
 
 ## Android app
 
@@ -24,7 +24,16 @@ up to 20 devices. See [Google's guide](https://developer.android.com/developer-v
 You only get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first: the
 app reads Wizz fares from Kiwi, and Wizz decides on its own fare whether the discount applies.
 
-**Trains** have real times but no prices, so the app guesses a price from the distance and writes "about".
+**Trains** have real times, but most have no price, so the app guesses one and writes "about".
+
+From Zagreb to Ljubljana, Maribor, Graz, Villach, Salzburg, Vienna, Munich (by day) and Budapest, and from
+Rijeka to Ljubljana, it uses the fares that the Croatian railway [publishes](https://hzpp.hr/en/international/europe-by-train).
+They count only for the trains listed there, mostly the direct ones, and are sold at the railway's international ticket
+offices. Those to Austria and Germany have to be bought a day or, for the lower price, three days ahead, and are limited.
+The fares are part of the app, so they need updating by hand: compare the table in
+`android/engine/src/main/kotlin/layover/Hzpp.kt` with the railway's pages, then change the dates in it. For trips after
+11 December 2027, when the timetable changes, the app writes "about" with these fares too, until someone updates them.
+
 Night trains may take longer than your longest ride. Trains come last in a search, because
 Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 10 train searches per
 trip search, and assumes that trains run alike on all workdays and on both weekend days.

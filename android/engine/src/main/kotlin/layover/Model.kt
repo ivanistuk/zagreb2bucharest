@@ -26,7 +26,10 @@ data class Segment(
     val sleeper: Boolean = false,
 )
 
-/** One stage of a trip. [fare] is in EUR for the whole party, before any discount; for trains it's an estimate. */
+/** A price that a railway publishes, last [checked] on its site. The ticket has to be bought at least [daysAhead] days before the ride. */
+data class Tariff(val checked: LocalDate, val daysAhead: Int)
+
+/** One stage of a trip. [fare] is in EUR for the whole party, before any discount. For a train without a [tariff] it's a guess. */
 data class Leg(
     val mode: Mode,
     val from: String,
@@ -40,6 +43,7 @@ data class Leg(
     val segments: List<Segment> = emptyList(),
     val cabinBag: Boolean = false,
     val url: String = "",
+    val tariff: Tariff? = null,
 ) {
     val duration: Duration get() = Duration.between(depart, arrive)
 
@@ -74,8 +78,10 @@ data class Trip(
     /** A stay of one or more nights is a visit, not travel, so it's left out. */
     val travelTime: Duration get() = if (nights > 0) elapsed - layover else elapsed
 
+    val byTrain: Boolean get() = legs.any { it.mode == Mode.TRAIN }
+
     /** Whether the price holds a guess that matters. Transfers are too small to count. */
-    val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN }
+    val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN && it.tariff == null }
 
     fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) }
 }

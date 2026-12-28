@@ -136,7 +136,7 @@ private fun Trips(model: LayoverViewModel, search: Search.Done, insets: PaddingV
             }
             items(trips) { trip -> TripCard(trip, club) { model.openTrip = trip } }
         }
-        if (search.result.trips.any { it.estimated }) item { TrainCredit() }
+        if (search.result.trips.any { it.byTrain }) item { TrainCredit() }
     }
 }
 

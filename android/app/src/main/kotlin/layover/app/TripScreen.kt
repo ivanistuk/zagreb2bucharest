@@ -56,12 +56,12 @@ fun TripScreen(trip: Trip, club: Boolean, onBack: () -> Unit) {
             }
             if (trip.legs.count { it.mode != Mode.TRANSFER } > 1) {
                 Text(
-                    "The ${if (trip.estimated) "train" else "bus"} and the flight are separate tickets. If you miss one because the other is late, you pay for a new one yourself.",
+                    "The ${if (trip.byTrain) "train" else "bus"} and the flight are separate tickets. If you miss one because the other is late, you pay for a new one yourself.",
                     style = MaterialTheme.typography.bodyMedium, color = muted,
                 )
             }
             Text("Prices can change until you book. Transfers are estimates, and bags may cost extra.", style = MaterialTheme.typography.bodyMedium, color = muted)
-            if (trip.estimated) TrainCredit()
+            if (trip.byTrain) TrainCredit()
         }
     }
 }
@@ -93,7 +93,7 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
                 Icon(painterResource(icon), contentDescription = name, tint = colors.of(leg.mode))
                 val title = if (train) leg.number.ifEmpty { "Train" } else listOf(leg.carrier, leg.number).filter { it.isNotEmpty() }.joinToString(" ")
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(if (train) "about ${euros(leg.fare)}" else "€%.2f".format(leg.price(adults, club)), style = MaterialTheme.typography.titleMedium)
+                Text(if (train && leg.tariff == null) "about ${euros(leg.fare)}" else "€%.2f".format(leg.price(adults, club)), style = MaterialTheme.typography.titleMedium)
             }
             if (leg.segments.isEmpty()) {
                 Stop(leg.depart, leg.from)
@@ -112,8 +112,7 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
             )
             Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = muted)
             if (train) Text(
-                listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), "The price is a guess from the distance${if (leg.segments.any { it.sleeper }) ", with a couchette" else ""}. The real one can differ a lot, so check it before booking the flight.")
-                    .filter { it.isNotEmpty() }.joinToString(". "),
+                listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary,
             )
             leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }

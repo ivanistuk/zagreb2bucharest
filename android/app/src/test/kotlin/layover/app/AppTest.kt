@@ -5,12 +5,14 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import layover.Leg
 import layover.Mode
 import layover.Segment
+import layover.Tariff
 import layover.Trip
 
 private fun at(day: Int, hour: Int, minute: Int = 0): ZonedDateTime = ZonedDateTime.of(2027, 2, day, hour, minute, 0, 0, ZoneId.of("Europe/Zagreb"))
@@ -68,6 +70,18 @@ class FormatTest {
         assertEquals(emptyList(), train(false).warnings())
         assertEquals("€60", Trip(listOf(TO_BANEASA), 1).priceText(false))
         assertEquals("hzpp.hr", siteName("https://www.hzpp.hr/en"))
+    }
+
+    @Test
+    fun `a train with a published fare has a price without a guess`() {
+        fun train(tariff: Tariff?) = Leg(Mode.TRAIN, "Zagreb", "Wien Hbf", at(1, 7), at(1, 14), 45.6, "HŽ", "EC 78", tariff = tariff)
+        fun text(daysAhead: Int) = train(Tariff(LocalDate.of(2026, 12, 28), daysAhead)).trainPriceText()
+        assertEquals("€46", Trip(listOf(train(Tariff(LocalDate.of(2026, 12, 28), 3))), 1).priceText(false))
+        assertEquals("about €46", Trip(listOf(train(null)), 1).priceText(false))
+        assertTrue("guess" in train(null).trainPriceText())
+        assertTrue("last checked on 28 December 2026. Buy it at least 3 days ahead." in text(3))
+        assertTrue("Buy it by the day before." in text(1))
+        assertFalse("Buy it" in text(0))
     }
 
     @Test

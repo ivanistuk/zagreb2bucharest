@@ -39,7 +39,7 @@ fun trainEstimate(km: Double, sleeper: Boolean): Double = (6 + 0.085 * km).round
  * Europe. It's free for open-source, non-commercial apps that say in [agent] how
  * to reach their author (https://transitous.org/api/), up to 720 searches a day.
  * After a few quick ones it takes about 3 seconds for each. It has hardly any
- * prices, so those are estimates.
+ * prices, so those come from [Hzpp] or are estimates.
  */
 class Transitous(
     private val http: Http,
@@ -68,7 +68,7 @@ class Transitous(
         val byNight = sleeper.await() - byDay.keys
 
         fun City.reached(time: Int, overnight: Boolean) =
-            copy(rideMinutes = time, overnight = overnight, priceHint = trainEstimate(distanceKm(city.lat, city.lon, lat, lon), overnight))
+            copy(rideMinutes = time, overnight = overnight, priceHint = price(city, this, overnight, q.adults, q.start) / q.adults)
         byDay.map { (c, time) -> c.reached(time, false) } + byNight.map { (c, time) -> c.reached(time, true) }
     }
 
@@ -136,15 +136,24 @@ class Transitous(
             )
         }
         val sleeps = segments.any { it.sleeper && Duration.between(it.depart, it.arrive).toHours() >= 5 }
-        return Leg(
+        val leg = Leg(
             Mode.TRAIN, segments.first().fromCity, segments.last().toCity, segments.first().depart, segments.last().arrive,
-            trainEstimate(distanceKm(from.lat, from.lon, to.lat, to.lon), sleeps) * adults,
+            price(from, to, sleeps, adults, segments.first().depart.toLocalDate()),
             segments.map { it.carrier }.filter { it.isNotEmpty() }.distinct().joinToString(" + "),
             segments.map { it.number }.filter { it.isNotEmpty() }.joinToString(" + "),
             segments.size - 1, segments,
             url = used.first().textOrNull("agencyUrl").orEmpty().takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(),
         )
+        val route = Hzpp.route(from, to).takeIf { !sleeps } ?: return leg
+        // A last hop from one station of the city to another, as in Budapest, doesn't count as a change.
+        val changes = used.indexOfFirst { p -> p.getValue("to").jsonObject.let { Hzpp.Place(it.number("lat")!!, it.number("lon")!!) }.isIn(to) }
+        return route.tariff(leg, from, if (changes < 0) leg.changes else changes, today())?.let { leg.copy(tariff = it, url = route.url) } ?: leg
     }
+
+    /** For the whole party: what HŽPP asks on this route, if it's known, or else a guess. */
+    private fun price(a: City, b: City, sleeper: Boolean, adults: Int, day: LocalDate): Double =
+        Hzpp.route(a, b).takeIf { !sleeper }?.price(adults, day, today())
+            ?: (trainEstimate(distanceKm(a.lat, a.lon, b.lat, b.lon), sleeper) * adults)
 
     private fun time(stamp: String, place: JsonObject, city: City) =
         Instant.parse(stamp).atZone(place.textOrNull("tz")?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: city.zone)
