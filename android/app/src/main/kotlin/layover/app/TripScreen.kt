@@ -1,7 +1,12 @@
 package layover.app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,13 +28,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -40,7 +52,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.launch
 import layover.Leg
 import layover.Mode
@@ -87,6 +101,7 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
             }
             val news = listOfNotNull(open.from?.missing?.let { "${it.missingText()}. The price is from before." }, (saved ?: open.from)?.difference(trip, club))
             news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
+            if (saved != null && !saved.hasLeft(Instant.now())) WatchSwitch(saved.watched, messages, model::watch)
             trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             trip.legs.forEachIndexed { i, leg ->
                 if (i > 0) trip.pauseBefore(i)?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
@@ -98,6 +113,57 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
             if (trip.byTrain || others.any { it.byTrain }) TrainCredit()
         }
     }
+}
+
+/** Turns the messages about a saved trip on and off. Android may have to ask first whether they're allowed. */
+@Composable
+private fun WatchSwitch(watched: Boolean, notes: SnackbarHostState, onChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val allowed = messagesAllowed()
+    // Goes on as soon as they're allowed, also after a visit to Android's settings.
+    var wanted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(wanted, allowed) {
+        if (wanted && allowed) {
+            wanted = false
+            onChange(true)
+        }
+    }
+    fun refused() {
+        scope.launch {
+            notes.currentSnackbarData?.dismiss()
+            if (notes.showSnackbar("Android doesn't let this app show notifications.", "Settings", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (!it) refused() }
+    Panel {
+        SwitchRow(
+            "Tell me when the price changes",
+            "Checked about once a day. You get a message if it goes up or down by €$WORTH_TELLING or more, or if something isn't for sale any more.",
+            watched && allowed,
+        ) { on ->
+            wanted = on && !allowed
+            when {
+                !wanted -> onChange(on)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else -> refused()
+            }
+        }
+    }
+}
+
+/** Whether Android lets the app show messages. You can change that in its settings at any time. */
+@Composable
+fun messagesAllowed(): Boolean {
+    val messages = LocalContext.current.let { remember(it) { Messages(it) } }
+    var allowed by remember { mutableStateOf(messages.allowed) }
+    LifecycleResumeEffect(messages) {
+        allowed = messages.allowed
+        onPauseOrDispose {}
+    }
+    return allowed
 }
 
 /** The trips with the same flight but other buses or trains. A tight trip has none, because its flight may be booked in another way. */

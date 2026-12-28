@@ -6,14 +6,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -91,7 +95,7 @@ fun SearchScreen(model: LayoverViewModel) {
     // Also when coming back to this screen, not only to the app.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { model.checkSaved() }
 
-    Scaffold { insets ->
+    Scaffold(bottomBar = { FindBar(enabled = form.from != null && form.to != null && form.from != form.to) { model.start() } }) { insets ->
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -178,10 +182,6 @@ fun SearchScreen(model: LayoverViewModel) {
                 }
             }
 
-            Button(onClick = { model.start() }, Modifier.fillMaxWidth().height(52.dp), enabled = form.from != null && form.to != null && form.from != form.to) {
-                Text("Find trips", style = MaterialTheme.typography.titleMedium)
-            }
-
             if (model.settings.recent.isNotEmpty()) {
                 Text("Recent searches", style = MaterialTheme.typography.titleMedium)
                 Panel {
@@ -202,11 +202,26 @@ fun SearchScreen(model: LayoverViewModel) {
     }
 }
 
+/** Always in reach, however far down the form you are. */
+@Composable
+private fun FindBar(enabled: Boolean, onClick: () -> Unit) {
+    Column {
+        HorizontalDivider()
+        Button(
+            onClick,
+            Modifier.windowInsetsPadding(ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(horizontal = 20.dp, vertical = 12.dp).fillMaxWidth().height(52.dp),
+            enabled = enabled,
+        ) { Text("Find trips", style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
 /** The saved trips at today's prices. Those that leave first are at the top. */
 @Composable
 private fun SavedTrips(model: LayoverViewModel) {
     val trips = model.savedTrips
     val club = model.settings.wizzClub
+    val allowed = messagesAllowed()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var all by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,7 +229,7 @@ private fun SavedTrips(model: LayoverViewModel) {
         Panel {
             trips.take(if (all) trips.size else FEW_SAVED).forEachIndexed { i, saved ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
-                SavedRow(saved, club) { model.open(saved) }
+                SavedRow(saved, club, saved.watched && allowed) { model.open(saved) }
             }
             if (trips.size > FEW_SAVED) TextButton(onClick = { all = !all }, Modifier.padding(horizontal = 4.dp)) { Text(if (all) "Show fewer" else "Show ${trips.size - FEW_SAVED} more") }
         }
@@ -237,12 +252,13 @@ private fun SavedTrips(model: LayoverViewModel) {
 private const val FEW_SAVED = 3
 
 @Composable
-private fun SavedRow(saved: SavedTrip, club: Boolean, onClick: () -> Unit) {
+private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, onClick: () -> Unit) {
     val trip = saved.trip
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(saved.route, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (watched) Icon(painterResource(R.drawable.ic_bell), contentDescription = "You get a message when the price changes", Modifier.size(18.dp), tint = muted)
             if (saved.missing == null) Text(trip.priceText(club), style = MaterialTheme.typography.titleMedium)
         }
         Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyMedium)
@@ -271,7 +287,7 @@ private fun Form.describe() = listOfNotNull(
 ).joinToString("$NBSP· ") { it.replace(' ', NBSP) } // lines break only between the parts
 
 @Composable
-private fun Panel(content: @Composable () -> Unit) {
+fun Panel(content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { content() }
 }
 
@@ -289,7 +305,7 @@ private fun Field(label: String?, value: String, detail: String?, onClick: () ->
 }
 
 @Composable
-private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),

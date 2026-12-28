@@ -81,8 +81,14 @@ same flight, the trip says how many, and its screen lists them.
 
 **Saved trips:** the bookmark on a trip's screen saves it to the top of the first screen. When you open the app, it checks
 the saved trips whose prices are more than an hour old, which takes a second or two for each. It then says what a trip cost when you
-saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Nothing is checked while the app
-is closed. Guessed train prices stay as they are. A trip leaves the list a day after it's over.
+saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Guessed train prices stay as they
+are. A trip leaves the list a day after it's over.
+
+**Price messages:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
+then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than
+when you last saw it, or if something isn't for sale any more. From 22:00 to 8:00, messages make no sound. Android decides when
+the check runs. It can be late or left out, especially with a low battery or on phones that limit apps in the background, so
+don't rely on it for a price you'd hate to miss. If you force-stop the app, the checks go on once you open it again.
 
 **Age of the prices:** the app shows prices again for up to 6 hours without asking the sites, and says when they were checked.
 "Refresh" checks all of them again, or only those of a weekend if you've opened one. If a site doesn't answer, the

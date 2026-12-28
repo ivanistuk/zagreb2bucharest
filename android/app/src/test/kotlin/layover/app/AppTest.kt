@@ -11,13 +11,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import layover.Leg
 import layover.Mode
 import layover.Offer
+import layover.OfflineException
 import layover.Recheck
 import layover.Result
 import layover.Segment
+import layover.SourceException
 import layover.Squeeze
 import layover.Stay
 import layover.Step
@@ -368,6 +371,11 @@ class SavedTripTest {
     fun `saved trips survive saving`() {
         val all = listOf(saved, saved.copy(trip = priced(52.0), checked = null, missing = bus, cabinBag = true))
         assertEquals(all, Json.decodeFromString<List<SavedTrip>>(Json.encodeToString(all)))
+        // One from before there were messages has none.
+        val old = Json.encodeToString(saved)
+        assertFalse("watched" in old || "known" in old)
+        assertEquals(saved, Json.decodeFromString<SavedTrip>(old))
+        assertFalse(saved.watched)
     }
 
     @Test
@@ -384,6 +392,101 @@ class SavedTripTest {
         val overnight = train.copy(from = "Budapest Kelenföld", arrive = at(3, 1))
         assertEquals(listOf("Tue 2 Feb, 07:30 – 12:20" to "Bus to Budapest Népliget", "Tue 2 Feb, 07:30 – Wed 3 Feb, 01:00" to "Train from Budapest Kelenföld"),
             Trip(listOf(bus, TO_BANEASA, overnight), 1).rideTexts().map { it.first.plain() to it.second })
+    }
+}
+
+/** Messages about saved trips. The price of the whole trip is the bus fare and €74. */
+class WatchTest {
+    private val now = Instant.parse("2027-01-10T12:00:00Z")
+    private val transfer = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15), at(2, 15, 39), 14.0)
+    private val news = mutableListOf<String>()
+    private val asked = mutableListOf<String>()
+    private var answer: suspend (SavedTrip) -> Recheck = { error("not expected") }
+    private var kept = emptyList<SavedTrip>()
+
+    private fun bus(minute: Int, fare: Double = 40.0) = Leg(Mode.BUS, "Zagreb", "Budapest Népliget", at(2, 7, minute), at(2, 12, 20), fare)
+    private fun trip(minute: Int, fare: Double = 40.0) = Trip(listOf(bus(minute, fare), transfer, TO_BANEASA), 2)
+    private fun saved(minute: Int, watched: Boolean = true, hoursAgo: Long? = 24) =
+        SavedTrip("Zagreb → Bucharest", trip(minute), cabinBag = false, savedAt = now, checked = hoursAgo?.let { now - Duration.ofHours(it) }, watched = watched)
+    private fun trips(vararg some: SavedTrip) = SavedTrips(some.toList(), { kept = it }) { trip, _ -> asked += trip.trip.depart.time(); answer(trip) }
+
+    /** Each check comes a day after the one before. */
+    private fun SavedTrips.watch(vararg fares: Double) = fares.map { fare ->
+        news.clear()
+        answer = { Recheck(trip(30, fare), null) }
+        runBlocking { watch(false, now + Duration.ofDays((++days).toLong())) { _, text -> news += text } }
+        news.toList()
+    }
+    private var days = 0
+
+    @Test
+    fun `a message says when the price has changed since you last saw it`() {
+        val trips = trips(saved(30))
+        // A little each day adds up. After a message, that price is the one you know.
+        assertEquals(listOf(emptyList(), emptyList(), listOf("€119 now, was €114"), emptyList(), listOf("€111 now, was €119")), trips.watch(42.0, 44.4, 45.0, 45.0, 37.0))
+        assertEquals(37.0, kept.single().trip.legs.first().fare)
+        // Seeing it in the app counts, too.
+        assertEquals(listOf(emptyList()), trips.watch(41.0))
+        trips.show(now)
+        assertEquals(listOf(emptyList(), listOf("€120 now, was €115")), trips.watch(45.0, 46.0))
+    }
+
+    @Test
+    fun `a message says once when something isn't for sale any more`() {
+        val trips = trips(saved(30))
+        fun check(fare: Double, missing: Leg?): List<String> {
+            news.clear()
+            answer = { Recheck(trip(30, fare), null, missing) }
+            runBlocking { trips.watch(false, now + Duration.ofDays((++days).toLong())) { trip, text -> news += "$text: ${trip.about().plain()}" } }
+            return news.toList()
+        }
+        assertEquals(listOf("Not for sale any more: Zagreb → Bucharest, Tue 2 Feb, the bus at 07:30"), check(40.0, bus(30)))
+        assertEquals(emptyList(), check(40.0, bus(30)))
+        assertEquals(listOf("For sale again, at €114: Zagreb → Bucharest, Tue 2 Feb"), check(40.0, null))
+        assertEquals(emptyList(), check(40.0, null))
+    }
+
+    @Test
+    fun `only watched trips are checked, once a day and until they leave`() = runBlocking {
+        answer = { Recheck(it.trip, null) }
+        val trips = trips(saved(10, watched = false), saved(20, hoursAgo = 17), saved(30, hoursAgo = 19), saved(40, hoursAgo = null))
+        trips.watch(false, now) { _, text -> news += text }
+        assertEquals(listOf("07:30", "07:40"), asked)
+        assertEquals(listOf(24L, 17L, 0L, 0L), trips.all.map { Duration.between(it.checked, now).toHours() })
+        asked.clear()
+        trips.watch(false, at(2, 7, 35).toInstant()) { _, text -> news += text }
+        assertEquals(listOf("07:40"), asked)
+        assertEquals(emptyList(), news)
+    }
+
+    @Test
+    fun `a trip that couldn't be checked keeps its price and its turn`() = runBlocking {
+        val trips = trips(saved(10), saved(20), saved(30))
+        answer = { if (it.trip.depart.minute == 10) throw SourceException("busy") else Recheck(trip(it.trip.depart.minute, 60.0), null) }
+        trips.watch(false, now) { trip, text -> news += "${trip.trip.depart.time()} $text" }
+        assertEquals(listOf("07:20 €134 now, was €114", "07:30 €134 now, was €114"), news)
+        assertEquals(saved(10), trips.all.first())
+        // Without internet, there's no point in asking for the others.
+        asked.clear()
+        answer = { throw OfflineException() }
+        assertTrue(trips.check(now) { true } is OfflineException)
+        assertEquals(listOf("07:10"), asked)
+    }
+
+    @Test
+    fun `a trip that's removed during the check stays removed, without a message`() = runBlocking {
+        val trips = trips(saved(20), saved(30))
+        answer = { trips.remove(it.key); Recheck(trip(20, 90.0), null) }
+        trips.watch(false, now) { _, text -> news += text }
+        assertEquals(emptyList(), news + kept)
+    }
+
+    @Test
+    fun `the club discount counts in a message, too`() = runBlocking {
+        val trips = trips(saved(30))
+        answer = { Recheck(trip(30, 50.0), null) }
+        trips.watch(true, now) { _, text -> news += text }
+        assertEquals(listOf("€104 now, was €94"), news)
     }
 }
 
