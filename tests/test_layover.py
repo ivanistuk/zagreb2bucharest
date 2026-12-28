@@ -126,14 +126,40 @@ def test_ride_limit():
     assert search(rides, flights, max_ride_hours=6).trips
 
 
+def moving_hours(trip):
+    """All legs, with 2 hours before each flight and 30 minutes after it."""
+    return sum(x.duration.total_seconds() / 3600 + (2.5 if x.mode == "flight" else 0) for x in trip.legs)
+
+
 def test_nights_in_layover_city():
     rides = [bus(MONDAY, "07:30", "12:20"), bus(MONDAY + timedelta(days=1), "07:30", "12:20")]
     flights = [flight(MONDAY + timedelta(days=2), "18:00", "19:30")]
     result = search(rides, flights, min_nights=1, max_nights=1)
     assert [t.nights for t in result.trips] == [1]
-    assert result.trips[0].travel_hours < 12 < result.trips[0].elapsed_hours
+    (trip,) = result.trips
+    # Only the time in the city isn't travel: getting to the airport and waiting there is.
+    assert trip.travel_hours == pytest.approx(moving_hours(trip)) and trip.elapsed_hours > 30
+    # Leaves for the airport on the day of the flight, not when the bus arrives.
+    assert trip.legs[1].arrive == at(MONDAY + timedelta(days=2), "16:00")
     assert {t.nights for t in search(rides, flights, min_nights=1, max_nights=2).trips} == {1, 2}
     assert not search(rides, flights).trips
+
+
+def test_a_night_between_the_flight_and_the_bus():
+    onward = bus(FRIDAY, "09:00", "22:00")
+
+    class FromBudapest(FakeFlix):
+        def reachable(self, city):
+            return [BUDAPEST] if city is BUCHAREST else []
+
+        def rides(self, a, b, day, adults):
+            return [onward] if (a, b, day) == (BUDAPEST, BUCHAREST, FRIDAY) else []
+
+    there = flight(FRIDAY - timedelta(days=1), "18:00", "19:00", a="ZAG", b="BUD")
+    q = Query("Zagreb", "Bucharest", MONDAY, MONDAY + timedelta(days=6), max_nights=1, max_ride_hours=14)
+    (trip,) = Search(FromBudapest([]), FakeKiwi([there]), NoRyanair(), None).run(q).trips
+    assert [x.mode for x in trip.legs] == ["transfer", "flight", "transfer", "bus"] and trip.nights == 1
+    assert trip.travel_hours == pytest.approx(moving_hours(trip)) and trip.elapsed_hours > 24
 
 
 def test_weekend_only():

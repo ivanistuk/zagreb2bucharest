@@ -81,7 +81,7 @@ data class Leg(
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
 }
 
-/** The time in a [city] on the way, between a ride and a flight or between two flights. */
+/** A stop in a [city] on the way, between a ride and a flight or between two flights. Its [time] leaves out getting to and from the airport and the wait there. */
 data class Stay(val city: String, val nights: Int, val time: Duration)
 
 /** [stays] has one wherever a ride or a flight follows another. */

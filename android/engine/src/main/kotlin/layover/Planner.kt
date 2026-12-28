@@ -239,7 +239,7 @@ class Planner(
                     val leave = beforeFlight(airport.city, b, km, q)
                     val start = toAirport(q.origin, Airports[a.from] ?: return@mapNotNull null, a, q)
                     val end = fromAirport(q.destination, Airports[b.to] ?: return@mapNotNull null, b, q)
-                    val stay = Stay(airport.city, nightsBetween(a.arrive, b.depart), Duration.between(a.arrive, b.depart))
+                    val stay = Stay(airport.city, nightsBetween(a.arrive, b.depart), Duration.between(arrive.arrive, leave.depart))
                     Trip(listOf(start, a, arrive, leave, b, end), q.adults, listOf(stay)).takeIf { arrive.arrive <= leave.depart && allowed(it, q) }
                 }.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub = false) }
             }
@@ -313,7 +313,7 @@ class Planner(
                 val leave = if (nightsBetween(ride.arrive, flight.depart) == 0) move
                 else transfer(stop.city.name, airport.iata, flight.depart.minusMinutes(q.airportMinutes + move.duration.toMinutes()), stop.km, q)
                 if (ready > flight.depart) null
-                else Trip(listOf(ride, leave, flight), q.adults, listOf(stay(hub, ride.arrive, flight.depart)))
+                else Trip(listOf(ride, leave, flight), q.adults, listOf(Stay(hub.name, nightsBetween(ride.arrive, flight.depart), Duration.between(ride.arrive, leave.depart))))
             } }
     }
 
@@ -323,7 +323,7 @@ class Planner(
             .flatMap { day -> rides.trips(stop.city, q.destination, day, hub.byTrain, both) { ride ->
                 val move = transfer(airport.iata, stop.city.name, flight.arrive.plusMinutes(EXIT_MINUTES), stop.km, q)
                 if (move.arrive.plusMinutes(q.delayMinutes) > ride.depart) null
-                else Trip(listOf(flight, move, ride), q.adults, listOf(stay(hub, flight.arrive, ride.depart)))
+                else Trip(listOf(flight, move, ride), q.adults, listOf(Stay(hub.name, nightsBetween(flight.arrive, ride.depart), Duration.between(move.arrive, ride.depart))))
             } }
     }
 
@@ -484,7 +484,8 @@ class Planner(
             // Some buses cost half of what FlixBus names as the lowest price to a city, and a few are a fifth quicker.
             val price = c.flight.price(q.adults, wizzClub = true) + transfers.filter { !it.byTaxi }.sumOf { it.fare } +
                 buses.sumOf { hub -> hub.stops.minOf { it.city.priceHint ?: 0.0 } } * q.adults * 0.5
-            val minutes = c.flight.duration.toMinutes() + transfers.sumOf { it.duration.toMinutes() } + buses.sumOf { it.rideMinutes } * 0.8
+            val minutes = q.airportMinutes + c.flight.duration.toMinutes() + EXIT_MINUTES +
+                transfers.sumOf { it.duration.toMinutes() } + buses.sumOf { it.rideMinutes } * 0.8
             return (q.minNights..q.maxNights).any { nights ->
                 found.none { it.nights == nights && it.price(false) <= price && it.travelTime.toMinutes() <= minutes }
             }
@@ -541,9 +542,6 @@ class Planner(
             }
             return true
         }
-
-        private fun stay(hub: Hub, arrived: ZonedDateTime, leaves: ZonedDateTime) =
-            Stay(hub.name, nightsBetween(arrived, leaves), Duration.between(arrived, leaves))
 
         /** Between a city and its airport by bus or train or, when none runs at night, by taxi. */
         private fun transfer(from: String, to: String, start: ZonedDateTime, km: Double, q: Query): Leg {

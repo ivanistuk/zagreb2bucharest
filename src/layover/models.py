@@ -30,7 +30,7 @@ class Trip:
     legs: tuple[Leg, ...]
     via: str = ""
     nights: int = 0
-    layover: timedelta = field(default=timedelta())
+    layover: timedelta = field(default=timedelta())  # in the city, without the airport and the way there
 
     @property
     def price(self) -> float:

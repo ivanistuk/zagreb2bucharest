@@ -295,14 +295,17 @@ class Search:
                     move = _transfer(stop.name, a.iata, ride.arrive, km, q)
                     ready = move.arrive + timedelta(minutes=q.delay_minutes + q.airport_minutes)
                     if ready <= flight.depart:
-                        trips.append(_trip((ride, move, flight, *after), ride.arrive,
-                                           flight.depart, c.bus_first.name))
+                        nights = nights_between(ride.arrive, flight.depart)
+                        if nights:  # head for the airport on the day of the flight
+                            move = _before_flight(stop.name, a, flight, km, q)
+                        trips.append(Trip((ride, move, flight, *after), c.bus_first.name, nights,
+                                          move.depart - ride.arrive))
             elif c.bus_last:
                 for ride, stop, km in self._hub_rides(c.bus_last, flight, q, None, destination):
                     move = _transfer(b.iata, stop.name, flight.arrive + timedelta(minutes=EXIT_MINUTES), km, q)
                     if move.arrive + timedelta(minutes=q.delay_minutes) <= ride.depart:
-                        trips.append(_trip((*before, flight, move, ride), flight.arrive,
-                                           ride.depart, c.bus_last.name))
+                        trips.append(Trip((*before, flight, move, ride), c.bus_last.name,
+                                          nights_between(flight.arrive, ride.depart), ride.depart - move.arrive))
             else:
                 trips.append(Trip((*before, flight, *after)))
         return trips
@@ -414,10 +417,6 @@ def _codes(group: tuple[Airport, ...]) -> list[str]:
         METRO[a.iata] if a.iata in METRO and shared[METRO[a.iata]] > 1 else a.iata for a in group))
 
 
-def _trip(legs: tuple[Leg, ...], arrived: datetime, leaves: datetime, via: str) -> Trip:
-    return Trip(legs, via, nights_between(arrived, leaves), leaves - arrived)
-
-
 def _transfer(a: str, b: str, start: datetime, km: float, q: Query) -> Leg:
     minutes, price = transfer_estimate(km)
     return Leg("transfer", a, b, start, start + timedelta(minutes=minutes),
@@ -425,10 +424,12 @@ def _transfer(a: str, b: str, start: datetime, km: float, q: Query) -> Leg:
 
 
 def _to_airport(city: City, airport: Airport, flight: Leg, q: Query) -> Leg:
-    km = distance_km(city.lat, city.lon, airport.lat, airport.lon)
-    minutes = transfer_estimate(km)[0]
-    start = flight.depart - timedelta(minutes=q.airport_minutes + minutes)
-    return _transfer(city.name, airport.iata, start, km, q)
+    return _before_flight(city.name, airport, flight, distance_km(city.lat, city.lon, airport.lat, airport.lon), q)
+
+
+def _before_flight(place: str, airport: Airport, flight: Leg, km: float, q: Query) -> Leg:
+    start = flight.depart - timedelta(minutes=q.airport_minutes + transfer_estimate(km)[0])
+    return _transfer(place, airport.iata, start, km, q)
 
 
 def _from_airport(city: City, airport: Airport, flight: Leg, q: Query) -> Leg:

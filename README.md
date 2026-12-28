@@ -100,7 +100,7 @@ Run `uv sync` once, then:
 ```
 
 - `--max-ride` is the longest bus ride in hours (default 5).
-- `--nights` is how long to stay in the layover city. The stay isn't counted as travel time, and lodging isn't included in the price.
+- `--nights` is how long to stay in the layover city. The time in the city isn't counted as travel time, but getting to and from its airport is. Lodging isn't included in the price.
 - `--weekend` allows only trips from Friday 16:00 to Sunday (`--friday-from` changes the time).
 - `--hour-value` is what an hour is worth to you in EUR. It only affects the order.
 - `--json` prints the result for other programs.

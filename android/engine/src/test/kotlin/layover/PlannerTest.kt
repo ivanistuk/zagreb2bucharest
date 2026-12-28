@@ -34,6 +34,8 @@ private fun single(from: String, to: String, day: LocalDate, start: String, end:
 }
 private fun trip(price: Double, hours: Long, start: ZonedDateTime = at(FRIDAY, "08:00"), nights: Int = 0) =
     Trip(listOf(Leg(Mode.BUS, "a", "b", start, start.plusHours(hours), price)), 1, if (nights > 0) listOf(Stay("c", nights, Duration.ZERO)) else emptyList())
+/** All legs, with 2 hours before each flight and 30 minutes after it. */
+private fun moving(trip: Trip) = trip.legs.fold(Duration.ZERO) { sum, leg -> sum + leg.duration + Duration.ofMinutes(if (leg.mode == Mode.FLIGHT) 150 else 0) }
 private fun query(change: Query.() -> Query = { this }) = Query(ZAGREB, BUCHAREST, MONDAY, MONDAY.plusDays(6)).change()
 
 private class FakeGround(val rides: List<Leg>, val error: SourceException? = null) : GroundSource {
@@ -108,7 +110,9 @@ class PlannerTest {
         val flights = listOf(flight(MONDAY.plusDays(2), "18:00", "19:30"))
         val one = search(rides, flights, q = query { copy(minNights = 1, maxNights = 1) }).trips.single()
         assertEquals(1, one.nights)
-        assertTrue(one.travelTime < Duration.ofHours(12) && one.elapsed > Duration.ofHours(30))
+        // Only the time in the city isn't travel: getting to the airport and waiting there is.
+        assertEquals(moving(one), one.travelTime)
+        assertTrue(one.elapsed > Duration.ofHours(30))
         // Leaves for the airport on the day of the flight, not when the bus arrives.
         assertEquals(at(MONDAY.plusDays(2), "16:00"), one.legs.single { it.mode == Mode.TRANSFER && it.to == "BUD" }.arrive)
         val upToTwo = search(rides, flights, q = query { copy(minNights = 1, maxNights = 2) }).trips
@@ -323,7 +327,12 @@ class PlannerTest {
         // One night in all, here or there, but not both.
         val one = find({ copy(minNights = 1, maxNights = 1) })
         assertEquals(setOf(listOf(1, 0), listOf(0, 1)), one.map { t -> t.stays.map { it.nights } }.toSet())
-        assertTrue(one.all { it.travelTime < Duration.ofHours(20) })
+        for (trip in one.filter { it.stays[1].nights == 1 }) { // the wait in Budapest counts, the night in Lisbon doesn't
+            assertEquals(Duration.between(trip.depart, trip.legs[3].arrive) + trip.legs[4].duration, trip.travelTime)
+        }
+        for (trip in one.filter { it.stays[0].nights == 1 }) { // and the other way round
+            assertEquals(trip.legs[0].duration + Duration.between(trip.legs[1].depart, trip.arrive), trip.travelTime)
+        }
         assertEquals(setOf(0, 1, 2), find({ copy(maxNights = 2) }).map { it.nights }.toSet())
     }
 
@@ -365,6 +374,7 @@ class PlannerTest {
         val hub = Hub(Airports["BUD"]!!, listOf(Hub.Stop(BUDAPEST, 15.0)))
         fun worth(price: Double, end: String) = Planner.couldBeat(Candidate(flight(FRIDAY, "18:00", end, price), hub), listOf(trip(60.0, 10)), query())
         assertEquals(listOf(true, true, false), listOf(worth(30.0, "23:59"), worth(100.0, "20:00"), worth(100.0, "23:59")))
+        assertFalse(worth(100.0, "21:30")) // under 10 hours only without the time at the airports
         assertTrue(Planner.couldBeat(Candidate(flight(FRIDAY, "18:00", "23:59", 100.0), hub), listOf(trip(60.0, 10)), query { copy(maxNights = 1) })) // none with a night yet
         // And never from an airport that wasn't asked for.
         val elsewhere = object : FlightSource {
@@ -434,7 +444,8 @@ class PlannerTest {
         assertEquals(listOf(Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER, Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER), trip.legs.map { it.mode })
         assertEquals("Bergamo" to 1, trip.stays.single().let { it.city to it.nights })
         assertEquals(listOf("BGY" to "Bergamo", "Bergamo" to "BGY"), trip.legs.subList(2, 4).map { it.from to it.to })
-        assertTrue(trip.travelTime < Duration.ofHours(9) && trip.elapsed > Duration.ofHours(24))
+        assertEquals(moving(trip), trip.travelTime)
+        assertTrue(trip.elapsed > Duration.ofHours(24))
         // Not when the night is kept free of travel and the second flight leaves at 6.
         val early = listOf(fares[0], single("BGY", "OTP", FRIDAY.plusDays(1), "06:00", "08:10", 50.0))
         assertEquals(listOf(1, 0), listOf(false, true).map { search(emptyList(), emptyList(), early, query { copy(maxNights = 1, avoidNight = it) }).trips.size })
