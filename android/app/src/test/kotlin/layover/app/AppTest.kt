@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import layover.Leg
 import layover.Mode
+import layover.Offer
 import layover.Segment
 import layover.Stay
 import layover.TAXI
@@ -40,14 +41,57 @@ class FormatTest {
     @Test
     fun `a change names the airport and warns about separate tickets`() {
         assertEquals("via Milan Bergamo", Trip(listOf(VIA_BERGAMO), 1).route())
-        assertTrue("separate tickets" in VIA_BERGAMO.warnings().single())
+        assertTrue("are separate tickets" in VIA_BERGAMO.warnings().single() && "Kiwi only pays if" in VIA_BERGAMO.warnings().single())
         assertEquals("direct", Trip(listOf(TO_BANEASA), 1).route())
+    }
+
+    @Test
+    fun `every change says whether it's one ticket`() {
+        fun warning(a: String, b: String) = flight(hop(a, "ZAG", "MUC", at(1, 8), at(1, 9)), hop(b, "MUC", "OTP", at(1, 15), at(1, 18))).warnings().singleOrNull()
+        assertTrue("are separate" in warning("Ryanair", "Ryanair")!!)
+        assertTrue("may be separate" in warning("Air Dolomiti", "Lufthansa")!!)
+        assertNull(warning("Lufthansa", "Lufthansa"))
+    }
+
+    @Test
+    fun `flights booked one by one show both prices`() {
+        fun ticket(from: String, to: String, start: ZonedDateTime, end: ZonedDateTime, fare: Double, carrier: String = "Ryanair") = flight(hop(carrier, from, to, start, end)).copy(fare = fare)
+        val tickets = listOf(ticket("ZAG", "BGY", at(1, 11), at(1, 12), 44.88), ticket("BGY", "OTP", at(1, 16), at(1, 19), 47.98))
+        val both = flight(*tickets.map { it.segments.single() }.toTypedArray()).copy(fare = 92.86, tickets = tickets, together = Offer(133.0, "kiwi"))
+        val move = Leg(Mode.TRANSFER, "Zagreb", "ZAG", at(1, 8), at(1, 9), 14.4)
+        val trip = Trip(listOf(move, both), 2)
+        assertEquals("€107" to "2 flight tickets, or €147 with one Kiwi booking", trip.priceText(true) to trip.bookingText(true))
+        assertEquals("ZAG–BGY €44.88, BGY–OTP €47.98", both.ticketPrices(true, 2)?.plain())
+        assertTrue("they cost €133.00" in both.togetherText()!!)
+        assertTrue("you pay for a new one yourself" in both.warnings().single())
+        assertEquals("2 flight tickets", Trip(listOf(move, both.copy(together = null)), 2).bookingText(true))
+        // Only Wizz Air's own price has the club discount, not Kiwi's.
+        val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 64.0, "Wizz Air")), fare = 108.88)
+        assertEquals("€103" to "2 flight tickets, or €147 with one Kiwi booking", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
+        val direct = Trip(listOf(move, VIA_BERGAMO), 2)
+        assertEquals(listOf(null, null, null), listOf(direct.bookingText(true), VIA_BERGAMO.ticketPrices(true, 2), VIA_BERGAMO.togetherText()))
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 4), at(1, 7), 17.0)
+        assertTrue(Trip(listOf(bus, both), 2).ticketsText()!!.startsWith("The bus and the two flights are"))
+    }
+
+    @Test
+    fun `a night between two flights is named after the city`() {
+        val trip = Trip(listOf(
+            Leg(Mode.TRANSFER, "Zagreb", "ZAG", at(1, 16), at(1, 16, 30), 6.0), flight(hop("Ryanair", "ZAG", "BGY", at(1, 18, 40), at(1, 19, 55))),
+            Leg(Mode.TRANSFER, "BGY", "Bergamo", at(1, 20, 25), at(1, 20, 50), 5.0), Leg(Mode.TRANSFER, "Bergamo", "BGY", at(2, 13), at(2, 13, 25), 5.0),
+            flight(hop("Ryanair", "BGY", "OTP", at(2, 15, 25), at(2, 18, 40))), Leg(Mode.TRANSFER, "OTP", "Bucharest", at(2, 19, 10), at(2, 20), 8.0),
+        ), 2, listOf(Stay("Bergamo", 1, Duration.ofHours(19))))
+        assertEquals("Ryanair, then Ryanair, via Bergamo", "${trip.summary()}, ${trip.route()}")
+        assertEquals(listOf("2 h 10 min until the flight", "30 min to leave the airport", "16 h 10 min in Bergamo", "2 h until the flight", "30 min to leave the airport"),
+            (1..5).map { trip.pauseBefore(it)?.plain() })
+        assertEquals("1 night in Bergamo", trip.nightsText())
+        assertTrue(trip.ticketsText()!!.startsWith("The two flights are separate tickets."))
     }
 
     @Test
     fun `a change of airport is a warning too`() {
         val leg = flight(hop("Wizz Air", "ZAG", "BGY", at(1, 8), at(1, 9)), hop("Wizz Air", "MXP", "OTP", at(1, 15), at(1, 18)))
-        assertEquals("You land at BGY but leave from MXP, a different airport.", leg.warnings().single())
+        assertEquals("You land at BGY but leave from MXP, a different airport.", leg.warnings().first())
     }
 
     @Test

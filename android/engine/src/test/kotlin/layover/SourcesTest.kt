@@ -107,6 +107,21 @@ class KiwiTest {
     }
 
     @Test
+    fun `asks for the price of the same flights in one booking`() = runBlocking {
+        fun hop(from: String, to: String, start: String, end: String) =
+            """{"from":"$from","to":"$to","carrierName":"Ryanair","flightNumber":"FR${start.take(2)}","departureTime":"${START}T$start:00","arrivalTime":"${START}T$end:00"}"""
+        fun offer(price: Double, second: String) = """{"price":$price,"bookingUrl":"https://kiwi.com/u/$price","outbound":{"segments":[${hop("ZAG", "BGY", "11:05", "12:20")},$second]}}"""
+        val answer = listOf(offer(115.0, hop("BGY", "OTP", "21:45", "23:55")), offer(133.0, hop("BGY", "OTP", "16:00", "19:10")))
+        var asked = ""
+        val kiwi = Kiwi(http { body, _ -> asked = arguments(body).let { a -> listOf("flyFrom", "flyTo", "stopover_airports", "departureDate", "departureDateTo").joinToString(" ") { if (it in a) a.str(it) else "-" } }; 200 to page(answer) })
+        val q = Query(ZAG, BUH, START, START.plusDays(6))
+        val legs = kiwi.withOneChange(airports("ZAG"), airports("OTP"), q.copy(end = START.plusDays(5))).associateBy { it.fare }
+        assertEquals(Offer(133.0, "https://kiwi.com/u/133.0"), kiwi.together(legs.getValue(133.0), q))
+        assertEquals("ZAG OTP BGY 01/02/2027 01/02/2027", asked)
+        assertNull(kiwi.together(legs.getValue(133.0).let { it.copy(segments = it.segments.dropLast(1)) }, q))
+    }
+
+    @Test
     fun `flights at night are left out on request`() = runBlocking {
         val asked = mutableListOf<JsonObject>()
         val kiwi = Kiwi(http { body, _ -> asked += arguments(body); 200 to page(emptyList()) })
@@ -174,6 +189,7 @@ class OtherSourcesTest {
     @Test
     fun `airports are named after the city they serve, not the town they stand in`() {
         assertEquals(listOf("Zagreb", "Verona", "Trieste", "Graz"), listOf("ZAG", "VRN", "TRS", "GRZ").map { Airports[it]!!.city })
+        assertEquals(emptyList(), Airports.all.values.filter { a -> a.city.any { it in "(,/" } }.map { it.city })
     }
 
     @Test
@@ -181,10 +197,11 @@ class OtherSourcesTest {
         val fares = """{"outbound":{"fares":[
             {"day":"2027-02-01","departureDate":null,"arrivalDate":null,"price":null,"unavailable":true},
             {"day":"2027-02-04","departureDate":"2027-02-04T10:50:00","arrivalDate":"2027-02-04T13:30:00","price":{"value":33.99}}]}}"""
-        val routes = """{"fares":[{"outbound":{"arrivalAirport":{"iataCode":"OTP"}}}]}"""
+        val routes = """{"fares":[{"outbound":{"arrivalAirport":{"iataCode":"OTP"},"price":{"value":33.99}}}]}"""
         val ryanair = Ryanair(http { _, n -> 200 to if (n == 1) routes else fares })
         val leg = ryanair.cheapestPerDay(Airports["VIE"]!!, Airports["OTP"]!!, Query(ZAG, BUH, START, START.plusDays(9), adults = 2)).single()
         assertEquals(67.98, leg.fare, 1e-9)
+        assertEquals(mapOf("OTP" to 33.99), ryanair.lowest(Airports["VIE"]!!, Query(ZAG, BUH, START, START.plusDays(9), adults = 2)))
     }
 
     @Test

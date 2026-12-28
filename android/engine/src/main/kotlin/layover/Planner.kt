@@ -70,14 +70,17 @@ class Planner(
         val last = hubs(nearAway.await().near(), home + away)
 
         onStep(Step.FLIGHTS)
-        val candidates = candidates(q, home, away, first, last, notes, straight = q.minNights == 0)
+        val halves = async { halves(q, home, away, notes) }
+        val candidates = candidates(q, home, away, first, last, notes, halves)
 
         onStep(Step.BUSES)
         val rides = Rides(q, lastTrains, notes)
-        val viaHubs = shortlist(candidates, q).map { async { assemble(it, q, rides) } }
+        // Flights that need no bus don't take the place of others.
+        val (free, connected) = candidates.partition { it.hubs.isEmpty() }
+        val viaHubs = (shortlist(free, q) + shortlist(connected, q)).map { async { assemble(it, q, rides) } }
         val direct = nearHome.await().near().any { it.id == q.destination.id } && q.minNights == 0
         val byBus = if (direct) q.days.map { day -> async { rides.straight(day, byTrain = false) } } else emptyList()
-        val firstRound = async { tidy((viaHubs + byBus).awaitAll().flatten(), q) }
+        val firstRound = async { tidy((viaHubs + byBus).awaitAll().flatten() + stopovers(halves.await(), q), q) }
         val longer = async {
             val found = firstRound.await()
             goOn(Step.LONGER, found)
@@ -103,8 +106,9 @@ class Planner(
         }
         val viaLonger = shortlist(longer.await().filter { !it.byTrain }, q).map { async { assemble(it, q, rides) } }
         val trips = tidy(firstRound.await() + viaLonger.awaitAll().flatten(), q)
+        val priced = async { withOffers(withTickets(trips, q), q) }
         if (withTrains && !byTrain.isCompleted) goOn(Step.TRAINS, trips)
-        val all = tidy(trips + byTrain.await(), q)
+        val all = tidy(priced.await() + byTrain.await(), q)
 
         // One site that can't be found may be gone for good, so that alone doesn't end the search.
         if (all.isEmpty() && notes.offline) throw OfflineException()
@@ -122,8 +126,10 @@ class Planner(
         .map { (_, same) -> same.minBy { it.price(false) } }
 
     private suspend fun candidates(
-        q: Query, home: List<Airport>, away: List<Airport>, first: List<Hub>, last: List<Hub>, notes: Notes, straight: Boolean,
+        q: Query, home: List<Airport>, away: List<Airport>, first: List<Hub>, last: List<Hub>, notes: Notes,
+        halves: Deferred<Pair<List<Leg>, List<Leg>>>? = null,
     ): List<Candidate> = coroutineScope {
+        val straight = halves != null && q.minNights == 0
         val firsts = first.associateBy { it.airport.iata }
         val lasts = last.associateBy { it.airport.iata }
         val ryanair = buildList {
@@ -138,7 +144,12 @@ class Planner(
         }
         // One after the other: Kiwi refuses searches that come too quickly.
         val kiwi = buildList {
-            if (straight) addAll(notes.orEmpty(NO_FLIGHTS) { flights.withOneChange(home, away, q) }.map { Candidate(it) })
+            if (halves != null && straight) {
+                val offers = oneByOne(notes.orEmpty(NO_FLIGHTS) { flights.withOneChange(home, away, q) }, q, notes)
+                val (there, onward) = halves.await()
+                val joined = pairs(there, onward, 0..0, q).map { (a, b) -> booked(listOf(a, b)) }
+                addAll((offers + joined).distinctBy { it.flights }.map { Candidate(it) })
+            }
             addAll(notes.orEmpty(NO_FLIGHTS) { flights.direct(first.map { it.airport }, away, q, varyOrigins = true) }
                 .mapNotNull { leg -> firsts[leg.from]?.let { Candidate(leg, rideFirst = it) } })
             addAll(notes.orEmpty(NO_FLIGHTS) { flights.direct(home, last.map { it.airport }, q, varyOrigins = false) }
@@ -162,7 +173,7 @@ class Planner(
             .mapNotNull { leg -> firsts[leg.from]?.let { Candidate(leg, rideFirst = it) } } +
             notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, farLast.map { it.airport }, q) }
                 .mapNotNull { leg -> lasts[leg.to]?.let { Candidate(leg, rideLast = it) } }
-        return onRails(known, first, last) + far + candidates(q, home, away, nearFirst, nearLast, notes, straight = false)
+        return onRails(known, first, last) + far + candidates(q, home, away, nearFirst, nearLast, notes)
     }
 
     /** The same flights, with a train instead of the bus at one end or at both. */
@@ -189,9 +200,90 @@ class Planner(
             notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, to.take(MOST_HUBS), q, changes = 1) } +
             notes.orEmpty(NO_FLIGHTS) { flights.cheapest(from.take(MOST_HUBS), to.take(MOST_HUBS), q) }
         // Kiwi may answer with an airport that nobody asked for, and with direct flights that are known already.
-        (found + ryanair.awaitAll().flatten())
+        (oneByOne(found, q, notes) + ryanair.awaitAll().flatten())
             .filter { leg -> (leg.from in firsts || home.any { it.iata == leg.from }) && (leg.to in lasts || away.any { it.iata == leg.to }) }
             .map { Candidate(it, firsts[it.from], lasts[it.to]) }.filter { it.hubs.size == 2 || it.flight.changes > 0 }
+    }
+
+    /** Direct flights from [home] to cities on the way, and on from there to [away]. */
+    private suspend fun halves(q: Query, home: List<Airport>, away: List<Airport>, notes: Notes): Pair<List<Leg>, List<Leg>> = coroutineScope {
+        suspend fun lowest(from: List<Airport>) = from.map { a -> async { a to notes.orEmpty(NO_RYANAIR) { fares.lowest(a, q).toList() } } }.awaitAll()
+        suspend fun flights(from: List<Airport>, to: List<Airport>) =
+            from.flatMap { a -> to.map { b -> async { notes.orEmpty(NO_RYANAIR) { fares.cheapestPerDay(a, b, q) } } } }.awaitAll().flatten()
+        val ends = (home + away).map { it.iata }.toSet()
+        val there = lowest(home).flatMap { it.second }.filter { it.first !in ends }.groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
+        val near = there.entries.sortedBy { it.value }.mapNotNull { Airports[it.key] }.take(MOST_CHANGES)
+        val between = lowest(near).mapNotNull { (a, on) -> on.filter { b -> away.any { it.iata == b.first } }.minOfOrNull { it.second }?.let { a to it + there.getValue(a.iata) } }
+            .sortedBy { it.second }.map { it.first }.take(BEST_CHANGES)
+        val onward = async { flights(between, away) }
+        flights(home, between) to onward.await()
+    }
+
+    /** The same flights, booked one by one where that's known to be cheaper. */
+    private suspend fun oneByOne(offers: List<Leg>, q: Query, notes: Notes): List<Leg> = coroutineScope {
+        val hops = offers.filter { it.changes > 0 }.flatMap { it.segments }.map { it.from to it.to }.distinct()
+        val singles = hops.map { (from, to) ->
+            async { notes.orEmpty(NO_RYANAIR) { fares.cheapestPerDay(Airports[from] ?: return@orEmpty emptyList(), Airports[to] ?: return@orEmpty emptyList(), q) } }
+        }.awaitAll().flatten()
+        offers.map { separately(it, singles, q) }
+    }
+
+    /** Two flights with a night or more in the city between them. */
+    private suspend fun stopovers(halves: Pair<List<Leg>, List<Leg>>, q: Query): List<Trip> = coroutineScope {
+        pairs(halves.first, halves.second, maxOf(1, q.minNights)..q.maxNights, q).groupBy { (a, _) -> a.to }.map { (iata, flights) ->
+            async {
+                val airport = Airports[iata] ?: return@async emptyList()
+                val km = kmToCity(airport)
+                flights.mapNotNull { (a, b) ->
+                    val arrive = afterFlight(airport.city, a, km, q)
+                    val leave = beforeFlight(airport.city, b, km, q)
+                    val start = toAirport(q.origin, Airports[a.from] ?: return@mapNotNull null, a, q)
+                    val end = fromAirport(q.destination, Airports[b.to] ?: return@mapNotNull null, b, q)
+                    val stay = Stay(airport.city, nightsBetween(a.arrive, b.depart), Duration.between(a.arrive, b.depart))
+                    Trip(listOf(start, a, arrive, leave, b, end), q.adults, listOf(stay)).takeIf { arrive.arrive <= leave.depart && allowed(it, q) }
+                }.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub = false) }
+            }
+        }.awaitAll().flatten()
+    }
+
+    private suspend fun kmToCity(airport: Airport): Double = try {
+        ground.findCities(airport.city).map { distanceKm(it.lat, it.lon, airport.lat, airport.lon) }.firstOrNull { it <= FAR_KM }
+    } catch (_: SourceException) {
+        null
+    } ?: CITY_KM
+
+    /** Splits bookings with a change that Ryanair alone can't price, if that could make them one of the best trips. */
+    private suspend fun withTickets(trips: List<Trip>, q: Query): List<Trip> {
+        fun Trip.offer() = legs.find { splits(it, q) }
+        // Without Kiwi's fee, and with the club discount that only counts on Wizz Air's site.
+        fun Trip.atBest() = price(false) - MOST_FEE * q.adults -
+            if (offer()!!.segments.any { it.carrier.startsWith("Wizz Air") }) WizzClub.DISCOUNT * minOf(q.adults, WizzClub.PEOPLE) else 0.0
+        val chances = trips.filter { it.offer() != null }.filter { t ->
+            trips.none { it !== t && it.nights == t.nights && it.price(true) <= t.atBest() && it.travelTime <= t.travelTime }
+        }.sortedBy { it.atBest() + q.valuePerHour * it.travelTime.toMinutes() / 60.0 }.mapNotNull { it.offer() }.distinct().take(MOST_OFFERS)
+        val split = chances.associateWith { offer ->
+            val singles = offer.segments.flatMap { s ->
+                val from = Airports[s.from] ?: return@flatMap emptyList()
+                val to = Airports[s.to] ?: return@flatMap emptyList()
+                val day = s.depart.toLocalDate()
+                try {
+                    fares.cheapestPerDay(from, to, q).filter { it.depart.toInstant() == s.depart.toInstant() }
+                        .ifEmpty { flights.cheapest(listOf(from), listOf(to), q.copy(start = day, end = day)) }
+                } catch (_: SourceException) {
+                    emptyList()
+                }
+            }
+            separately(offer, singles, q)
+        }
+        return trips.map { trip -> trip.copy(legs = trip.legs.map { split[it] ?: it }) }
+    }
+
+    /** Adds what Kiwi asks for the flights of the best trips, where its own searches didn't list them. */
+    private suspend fun withOffers(trips: List<Trip>, q: Query): List<Trip> {
+        val offers = trips.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub = false) }.flatMap { it.legs }
+            .filter { it.tickets.isNotEmpty() && it.together == null }.distinct().sortedBy { it.fare }.take(MOST_OFFERS)
+            .associateWith { leg -> try { flights.together(leg, q) } catch (_: SourceException) { null } }
+        return trips.map { trip -> trip.copy(legs = trip.legs.map { leg -> offers[leg]?.let(leg::with) ?: leg }) }
     }
 
     private suspend fun assemble(c: Candidate, q: Query, rides: Rides): List<Trip> {
@@ -321,6 +413,12 @@ class Planner(
         private const val MOST_TRAIN_SEARCHES = 10
         private const val FEW_TRIPS = 10 // with fewer, any longer way is welcome
         private const val MOST_HUBS = 25 // as many airports as fit in one search
+        private const val MOST_CHANGES = 40 // cities to look for flights onward from
+        private const val BEST_CHANGES = 15 // those with the lowest fares, to look at day by day
+        private const val MOST_OFFERS = 4 // bookings to look into, one search or two for each
+        private const val MOST_FEE = 25.0 // per person, for several flights in one booking on Kiwi
+        private const val CITY_KM = 20.0 // roughly how far a city is from its airport, if it isn't known
+        private const val FAR_KM = 100.0 // farther than that, it's another city with the same name
         private const val NO_FLIGHTS = "Some flights are missing"
         private const val NO_RYANAIR = "Ryanair's own fares are incomplete"
         private const val NO_BUSES = "Buses are missing"

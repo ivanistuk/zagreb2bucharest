@@ -12,6 +12,8 @@ import layover.Mode
 import layover.OfflineException
 import layover.SourceException
 import layover.Trip
+import layover.price
+import layover.soldAlone
 
 /** A space that keeps a number and its unit, or a day and its time, on one line. */
 const val NBSP = '\u00A0'
@@ -80,11 +82,16 @@ fun Leg.changesText(): String = when (changes) {
     else -> "$changes changes"
 }
 
-/** Where the trip pauses: the layover city, or where the flight changes. A bus or train all the way only counts its changes. */
+/** The rides and flights, without getting to and from airports. There's a stay between any two of them. */
+private val Trip.main: List<Leg> get() = legs.filter { it.mode != Mode.TRANSFER }
+
+/** Where the trip pauses: a city on the way, or where the flight changes. A bus or train all the way only counts its changes. */
 fun Trip.route(): String {
-    val changes = legs.filter { it.mode == Mode.FLIGHT }.flatMap { leg -> leg.segments.zipWithNext { a, _ -> airportName(a.to, a.toCity) } }
-    val places = listOfNotNull(stays.firstOrNull()?.city.takeIf { legs.first().isRide }) + changes + listOfNotNull(stays.lastOrNull()?.city.takeIf { legs.last().isRide })
-    return if (places.isEmpty()) legs.first { it.mode != Mode.TRANSFER }.changesText() else "via " + places.distinct().let { all ->
+    val places = main.flatMapIndexed { i, leg ->
+        val changes = if (leg.mode == Mode.FLIGHT) leg.segments.zipWithNext { a, _ -> airportName(a.to, a.toCity) } else emptyList()
+        changes + listOfNotNull(stays.getOrNull(i)?.city)
+    }
+    return if (places.isEmpty()) main.first().changesText() else "via " + places.distinct().let { all ->
         if (all.size == 1) all[0] else all.dropLast(1).joinToString(", ") + " and " + all.last()
     }
 }
@@ -119,20 +126,25 @@ fun Trip.taxiText(): String? = legs.filter { it.byTaxi }.takeIf { it.isNotEmpty(
 /** "1 night in Budapest and 2 nights in Lisbon" */
 fun Trip.nightsText(): String = stays.filter { it.nights > 0 }.joinToString(" and ") { "${nights(it.nights)} in ${it.city}" }
 
-/** Why a missed connection costs you, or null when there's only one ticket. */
+/** Why a missed connection costs you, or null when there's only one ride or flight. */
 fun Trip.ticketsText(): String? {
-    val rides = legs.filter { it.isRide }
-    if (rides.isEmpty() || rides.size == legs.count { it.mode != Mode.TRANSFER }) return null
-    val names = rides.map { if (it.mode == Mode.TRAIN) "train" else "bus" }
-    val all = if (names.size == 1) "The ${names[0]} and the flight" else "The first ${names[0]}, the flight and the last ${names[1]}"
+    if (main.size < 2) return null
+    val rides = main.filter { it.isRide }.map { if (it.mode == Mode.TRAIN) "train" else "bus" }
+    val flights = if (main.filter { it.mode == Mode.FLIGHT }.sumOf { maxOf(1, it.tickets.size) } == 1) "the flight" else "the two flights"
+    val all = when (rides.size) {
+        0 -> flights.replaceFirstChar { it.uppercase() }
+        1 -> "The ${rides[0]} and $flights"
+        else -> "The first ${rides[0]}, $flights and the last ${rides[1]}"
+    }
     return "$all are separate tickets. If you miss one because the one before is late, you pay for a new one yourself."
 }
 
 /** What the time before leg [i] is for, or null when there's hardly any. */
 fun Trip.pauseBefore(i: Int): String? {
     val pause = Duration.between(legs[i - 1].arrive, legs[i].depart)
-    // Before a flight, a night on the way comes right after the ride there. After it, it comes before the ride on.
-    val stay = if (legs[i].isRide) stays.lastOrNull() else stays.firstOrNull().takeIf { legs[i - 1].isRide }
+    // A night on the way is spent in the city, so not right before or after a flight.
+    val inCity = legs[i - 1].mode != Mode.FLIGHT && legs[i].mode != Mode.FLIGHT
+    val stay = if (inCity) stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1) else null
     return when {
         pause.toMinutes() < 5 -> null
         stay != null && stay.nights > 0 -> "${pause.short()} in ${stay.city}"
@@ -145,12 +157,35 @@ fun Trip.pauseBefore(i: Int): String? {
 
 /** Things worth knowing before booking a flight with a change. */
 fun Leg.warnings(): List<String> = if (mode != Mode.FLIGHT) emptyList() else segments.zipWithNext { a, b ->
+    val single = a.soldAlone || b.soldAlone
     listOfNotNull(
         "You land at ${a.to} but leave from ${b.from}, a different airport.".takeIf { a.to != b.from },
-        "${a.carrier} and ${b.carrier} are separate tickets: collect bags and check in again. If you miss the second flight, only a Kiwi booking may cover you."
-            .takeIf { a.carrier != b.carrier },
+        when {
+            tickets.isNotEmpty() -> "These are separate tickets: collect bags and check in again. If you miss the second flight, you pay for a new one yourself."
+            single || a.carrier != b.carrier -> "The two flights ${if (single) "are" else "may be"} separate tickets: collect bags and check in again. " +
+                "If you miss the second one, Kiwi only pays if you bought its protection."
+            else -> null
+        },
     )
 }.flatten()
+
+/** "ZAG–BGY" */
+fun Leg.airports(): String = "$from–$to"
+
+/** "ZAG–BGY €44.88, BGY–OTP €47.98", or null when there's only one ticket. */
+fun Leg.ticketPrices(club: Boolean, adults: Int): String? =
+    tickets.takeIf { it.isNotEmpty() }?.joinToString(", ") { "${it.airports()}$NBSP€%.2f".format(Locale.ENGLISH, it.price(adults, club)) }
+
+/** Kiwi's price for flights that are cheaper one by one. */
+fun Leg.togetherText(): String? =
+    together?.let { "In one booking on Kiwi, they cost €%.2f. Kiwi only pays for a missed flight if you also buy its protection.".format(Locale.ENGLISH, it.fare) }
+
+/** "2 flight tickets, or €147 with one Kiwi booking", or null when the flights aren't booked one by one. */
+fun Trip.bookingText(club: Boolean): String? {
+    val flight = legs.firstOrNull { it.tickets.isNotEmpty() } ?: return null
+    val together = flight.together?.let { price(club) - flight.price(adults, club) + it.fare }
+    return "${flight.tickets.size} flight tickets" + if (together == null) "" else ", or ${if (estimated) "about " else ""}${euros(together)} with one Kiwi booking"
+}
 
 /** Wizz Air's own booking page. The club discount only counts there, not on Kiwi. */
 fun Leg.wizzUrl(adults: Int): String =

@@ -53,7 +53,7 @@ BFS,Belfast International Airport,Belfast,GB,54.6575,-6.2158,large
 BGC,Bragança Airport,Bragança,PT,41.8578,-6.7071,medium
 BGG,Bingöl Airport,Bingöl,TR,38.8601,40.5945,medium
 BGO,"Bergen Airport, Flesland",Bergen,NO,60.2934,5.2181,large
-BGY,Il Caravaggio International Airport,Orio al Serio (BG),IT,45.6694,9.7089,large
+BGY,Il Caravaggio International Airport,Bergamo,IT,45.6694,9.7089,large
 BHD,George Best Belfast City Airport,Belfast,GB,54.6181,-5.8725,medium
 BHX,Birmingham Airport,Birmingham,GB,52.4539,-1.748,large
 BIA,Bastia-Poretta International airport,Bastia,FR,42.5527,9.4837,large
@@ -97,7 +97,7 @@ CAL,Campbeltown Airport,Campbeltown,GB,55.4372,-5.6864,medium
 CAT,Cascais Airport,Cascais,PT,38.725,-9.3552,medium
 CCE,Capital International Airport,Cairo,EG,30.0647,31.84,medium
 CCF,Carcassonne Salvaza Airport,Carcassonne,FR,43.216,2.3063,medium
-CDG,Charles de Gaulle International Airport,"Paris (Roissy-en-France, Val-d'Oise)",FR,49.009,2.5541,large
+CDG,Charles de Gaulle International Airport,Paris,FR,49.009,2.5541,large
 CDT,Castellón-Costa Azahar Airport,Castellón de la Plana,ES,40.2139,0.0733,medium
 CFE,Clermont-Ferrand Auvergne airport,Clermont-Ferrand,FR,45.7867,3.1692,large
 CFN,Donegal Airport,Donegal,IE,55.0442,-8.341,medium
@@ -215,7 +215,7 @@ HER,Heraklion International Nikos Kazantzakis Airport,Heraklion,GR,35.3397,25.18
 HFA,Uri Michaeli Haifa International Airport,Haifa,IL,32.8102,35.0437,medium
 HFN,Hornafjörður Airport,Höfn,IS,64.2956,-15.2272,medium
 HFT,Hammerfest Airport,Hammerfest,NO,70.6797,23.6686,medium
-HHN,Frankfurt-Hahn Airport,Frankfurt am Main (Lautzenhausen),DE,49.9464,7.2617,large
+HHN,Frankfurt-Hahn Airport,Hahn,DE,49.9464,7.2617,large
 HMB,Suhaj International Airport,Suhaj,EG,26.3425,31.743,large
 HOR,Horta Airport,Horta,PT,38.5199,-28.7159,medium
 HOV,"Ørsta-Volda Airport, Hovden",Ørsta,NO,62.18,6.0741,medium
@@ -302,7 +302,7 @@ LHL,Lachin International Airport,Lachin,AZ,39.8838,46.3631,medium
 LHR,London Heathrow Airport,London,GB,51.4707,-0.4599,large
 LIG,Limoges Airport,Limoges,FR,45.8628,1.1794,medium
 LIL,Lille Airport,Lille,FR,50.5666,3.1024,large
-LIN,Milano Linate Airport,Segrate (MI),IT,45.4451,9.2767,large
+LIN,Milano Linate Airport,Milan,IT,45.4451,9.2767,large
 LIS,Lisbon Humberto Delgado Airport,Lisbon,PT,38.7813,-9.1359,large
 LJU,Ljubljana Jože Pučnik Airport,Ljubljana,SI,46.2237,14.4576,large
 LKL,"Lakselv Airport, Banak",Lakselv,NO,70.0688,24.9735,medium
@@ -316,7 +316,7 @@ LPL,Liverpool John Lennon Airport,Liverpool,GB,53.3349,-2.8496,large
 LPP,Lappeenranta Airport,Lappeenranta,FI,61.0446,28.1447,large
 LRH,La Rochelle Île de Ré Airport,La Rochelle,FR,46.1792,-1.1953,medium
 LSI,Sumburgh Airport,Shetland,GB,59.8789,-1.2956,medium
-LTN,London Luton Airport,"Luton, Luton",GB,51.8747,-0.3683,large
+LTN,London Luton Airport,London,GB,51.8747,-0.3683,large
 LUG,Lugano Airport,Lugano,CH,46.0043,8.9106,medium
 LUX,Luxembourg-Findel International Airport,Luxembourg,LU,49.6268,6.2121,large
 LUZ,Lublin Airport,Lublin,PL,51.2402,22.7135,large
@@ -349,7 +349,7 @@ MSR,Muş Airport,Muş,TR,38.7478,41.6612,medium
 MST,Maastricht Aachen Airport,Maastricht,NL,50.9111,5.7694,large
 MUC,Munich Airport,Munich,DE,48.3538,11.7861,large
 MUH,Mersa Matruh International Airport,Marsa Matruh,EG,31.3243,27.2223,large
-MXP,Milan Malpensa International Airport,Ferno (VA),IT,45.6306,8.7281,large
+MXP,Milan Malpensa International Airport,Milan,IT,45.6306,8.7281,large
 MXX,Mora Airport,Mora,SE,60.9579,14.5114,medium
 MZH,Amasya Merzifon Airport,Amasya,TR,40.8294,35.522,medium
 NAJ,Nakhchivan International Airport,Nakhchivan,AZ,39.1888,45.4584,large
@@ -383,13 +383,13 @@ ONQ,Zonguldak Çaycuma Airport,Zonguldak,TR,41.5064,32.0886,medium
 OPO,Francisco de Sá Carneiro Airport,Porto,PT,41.2481,-8.6814,large
 ORB,Örebro Airport,Örebro,SE,59.2237,15.038,medium
 ORK,Cork International Airport,Cork,IE,51.8413,-8.4911,large
-ORY,Paris-Orly Airport,"Paris (Orly, Val-de-Marne)",FR,48.7295,2.359,large
+ORY,Paris-Orly Airport,Paris,FR,48.7295,2.359,large
 OSD,Åre Östersund Airport,Östersund,SE,63.1935,14.5042,medium
 OSI,Osijek Airport,Osijek,HR,45.4624,18.8113,medium
 OSL,Oslo Airport,Oslo,NO,60.1939,11.1004,large
 OSR,Leoš Janáček Airport Ostrava,Ostrava,CZ,49.6963,18.1111,large
 OST,Ostend-Bruges International Airport,Ostend,BE,51.1998,2.8747,large
-OTP,Bucharest Henri Coandă International Airport,Otopeni,RO,44.5718,26.1033,large
+OTP,Bucharest Henri Coandă International Airport,Bucharest,RO,44.5718,26.1033,large
 OUD,Oujda Angads Airport,Oujda,MA,34.7896,-1.926,large
 OUL,Oulu Airport,Oulu,FI,64.9301,25.3546,large
 OVD,Asturias Airport,Asturias,ES,43.5636,-6.0346,large
@@ -451,7 +451,7 @@ RVK,"Rørvik Airport, Ryum",Rørvik,NO,64.8383,11.1461,medium
 RVN,Rovaniemi Airport,Rovaniemi,FI,66.5633,25.8298,large
 RZE,Rzeszów-Jasionka Airport,Rzeszów,PL,50.1098,22.0242,large
 RZV,Rize–Artvin Airport,Rize,TR,41.1798,40.8488,medium
-SAW,Istanbul Sabiha Gökçen International Airport,"Pendik, Istanbul",TR,40.8986,29.3092,large
+SAW,Istanbul Sabiha Gökçen International Airport,Istanbul,TR,40.8986,29.3092,large
 SBZ,Sibiu International Airport,Sibiu,RO,45.7858,24.0867,large
 SCN,Saarbrücken Airport,Saarbrücken,DE,49.2145,7.1097,medium
 SCQ,Santiago-Rosalía de Castro Airport,Santiago de Compostela,ES,42.8963,-8.4151,large
@@ -459,7 +459,7 @@ SCR,Scandinavian Mountains Airport,Malung-Sälen,SE,61.1651,12.8335,large
 SCV,Suceava Ștefan cel Mare International Airport,Suceava,RO,47.6875,26.3541,large
 SDL,Sundsvall-Härnösand Airport,Sundsvall,SE,62.5281,17.4439,medium
 SDR,Seve Ballesteros-Santander Airport,Santander,ES,43.4271,-3.82,medium
-SEN,London Southend Airport,"Southend-on-Sea, Essex",GB,51.5706,0.6936,medium
+SEN,London Southend Airport,London,GB,51.5706,0.6936,medium
 SFA,Sfax Thyna International Airport,Sfax,TN,34.718,10.691,medium
 SFT,Skellefteå Airport,Skellefteå,SE,64.6248,21.0769,medium
 SGD,Sønderborg Airport,Sønderborg,DK,54.9644,9.7917,medium
@@ -483,7 +483,7 @@ SPX,Sphinx International Airport,Cairo,EG,30.1082,30.8957,large
 SRP,"Stord Airport, Sørstokken",Stord,NO,59.7919,5.3408,medium
 SSH,Sharm El Sheikh International Airport,Sharm El Sheikh,EG,27.9773,34.3947,large
 SSJ,"Sandnessjøen Airport, Stokka",Sandnessjøen,NO,65.9568,12.4689,medium
-STN,London Stansted Airport,"London, Essex",GB,51.885,0.235,large
+STN,London Stansted Airport,London,GB,51.885,0.235,large
 STR,Stuttgart Airport,Stuttgart,DE,48.6899,9.222,large
 SUF,Lamezia Terme Sant'Eufemia International Airport,Lamezia Terme,IT,38.9062,16.246,large
 SUI,Vladislav Ardzinba Sukhum International Airport,Sukhumi,GE,42.8582,41.1281,large
@@ -525,10 +525,10 @@ TOS,Tromsø Airport,Tromsø,NO,69.6833,18.9189,large
 TPS,Vincenzo Florio Airport Trapani-Birgi,Trapani,IT,37.9114,12.488,medium
 TRD,"Trondheim Airport, Værnes",Trondheim,NO,63.4578,10.924,large
 TRE,Tiree Airport,Tiree,GB,56.4992,-6.8692,medium
-TRF,"Sandefjord Airport, Torp",Sandefjord(Torp),NO,59.1867,10.2586,large
+TRF,"Sandefjord Airport, Torp",Sandefjord,NO,59.1867,10.2586,large
 TRN,Turin Airport,Turin,IT,45.2008,7.6496,large
 TRS,Trieste Airport,Trieste,IT,45.8279,13.4667,large
-TSF,Treviso Airport,Treviso (TV),IT,45.6484,12.1944,large
+TSF,Treviso Airport,Treviso,IT,45.6484,12.1944,large
 TSR,Timișoara Traian Vuia International Airport,Timişoara,RO,45.8099,21.3379,large
 TTA,Tan Tan Airport,Tan Tan,MA,28.4476,-11.1617,medium
 TTU,Sania Ramel Airport,Tétouan,MA,35.5943,-5.32,large
@@ -566,7 +566,7 @@ VST,Stockholm Västerås Airport,Stockholm Västerås,SE,59.5894,16.6336,large
 VXO,Växjö Kronoberg Airport,Växjö,SE,56.9291,14.728,medium
 WAW,Warsaw Chopin Airport,Warsaw,PL,52.1657,20.9671,large
 WIC,Wick John O'Groats Airport,Wick,GB,58.4589,-3.0931,medium
-WMI,Warsaw Modlin Airport,Nowy Dwór Mazowiecki,PL,52.4511,20.6518,large
+WMI,Warsaw Modlin Airport,Warsaw,PL,52.4511,20.6518,large
 WRO,Copernicus Wrocław Airport,Wrocław,PL,51.1037,16.8821,large
 XCR,Chalons Vatry airport,Paris Vatry,FR,48.7733,4.2061,medium
 XRY,Jerez Airport,Jerez,ES,36.7446,-6.0601,medium

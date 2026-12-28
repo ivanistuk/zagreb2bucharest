@@ -4,7 +4,7 @@ Finds cheap one-way trips that combine a bus or train with a flight from another
 such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
-tool. Trains, cabin bag prices, taxis at night, the extra cities and the longer ways are only in the app.
+tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways and separate flight tickets are only in the app.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -46,6 +46,13 @@ flights and the way to or from an airport. Staying overnight in a city on the wa
 **Longer ways:** after showing the first trips, the app also tries rides at both ends of a flight, such as
 Zagreb → Budapest → Lisbon → Coimbra, and flights with a change from or to another city. If it has
 plenty of trips by then, it only tries the longer ways most likely to be cheaper or quicker.
+
+**Separate flight tickets:** for flights with a change, Kiwi adds a fee of about €20 per person (seen in December
+2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
+own fares, and for the few trips where it matters, Kiwi's price for each single flight. It only does this if there are
+at least 2 h 45 min to change at the same airport. You collect your bags and check in again. If you miss the second
+flight, you pay for a new one yourself, and Kiwi only pays if you buy its protection too. If you allow nights on the
+way, the app also tries one or more in the city between two Ryanair flights.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such
@@ -104,7 +111,7 @@ Run `uv sync` once, then:
 | Source | Used for | Cost |
 |---|---|---|
 | [Kiwi.com's public search server](https://www.kiwi.com/pages/mcp/) | Flights from all airlines | Free, no key |
-| Ryanair | Its own fares, sometimes a little cheaper than on Kiwi | Free |
+| Ryanair | Its own fares, sometimes a little cheaper than on Kiwi, and much cheaper with a change | Free |
 | FlixBus | Buses and reachable cities | Free |
 | [Transitous](https://transitous.org) | Train times, only in the app | Free, for open-source and non-commercial apps |
 | [Ignav](https://ignav.com) | Optional second opinion or backup, only with `--ignav` | 1,000 free requests, once |
@@ -119,7 +126,7 @@ A search never uses more than `--max-requests` (default 30).
   tool leaves 45 minutes of slack plus 2 hours at the airport (`--delay-minutes`, `--airport-minutes`).
 - Prices marked `~` (airport transfers) are estimates from distance. Bags aren't included.
 - On busy routes, only the cheapest flights are compared, not every departure.
-- Flights "with a change" may be separate tickets too. Kiwi's links show what is protected.
+- Flights "with a change" may be separate tickets too, also in one booking on Kiwi. Kiwi only pays for a missed one if you buy its protection.
 - None of the free sources comes with a promise. FlixBus and Ryanair are read through undocumented
   endpoints, and Kiwi's server is meant for AI assistants. Any of them can change or stop, and this
   is for personal, non-commercial use only.

@@ -45,9 +45,15 @@ interface FlightSource {
 
     /** The cheapest and the quickest flights with at most one change. */
     suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query): List<Leg>
+
+    /** What the flights of this [leg] cost in one booking, or null if it isn't for sale like that. */
+    suspend fun together(leg: Leg, q: Query): Offer?
 }
 
 interface FareFinder {
+    /** The lowest fare per person on these dates to each airport that has flights from this one. */
+    suspend fun lowest(from: Airport, q: Query): Map<String, Double>
+
     suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query): List<Leg>
 }
 
@@ -183,8 +189,15 @@ class Kiwi(private val http: Http) : FlightSource {
             .distinctBy { Triple(it.from, it.number, it.depart) }
     }
 
+    override suspend fun together(leg: Leg, q: Query): Offer? {
+        val day = leg.depart.toLocalDate()
+        val ends = listOf(leg.from, leg.to).map { listOf(Airports[it] ?: return null) }
+        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via = leg.segments.dropLast(1).map { it.to })
+            .firstOrNull { it.flights == leg.flights }?.let { Offer(it.fare, it.url) }
+    }
+
     private suspend fun search(
-        from: List<Airport>, to: List<Airport>, start: LocalDate, end: LocalDate, q: Query, changes: Int, sort: String,
+        from: List<Airport>, to: List<Airport>, start: LocalDate, end: LocalDate, q: Query, changes: Int, sort: String, via: List<String> = emptyList(),
     ): List<Leg> {
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -201,6 +214,7 @@ class Kiwi(private val http: Http) : FlightSource {
                     put("currency", "EUR")
                     put("max_sector_stopovers", changes)
                     put("sort", sort)
+                    if (via.isNotEmpty()) put("stopover_airports", via.joinToString(","))
                     if (q.cabinBag) putJsonArray("adults_hand_bags") { repeat(q.adults) { add(1) } } // sorts by the price with them, too
                     if (q.weekendOnly) put("fly_days", "5,6,0")
                     if (q.avoidNight) { // or night flights could fill the page
@@ -265,7 +279,7 @@ class Ryanair(private val http: Http) : FareFinder {
 
     override suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query): List<Leg> {
         val days = q.days.toSet()
-        if (q.cabinBag || days.isEmpty() || to.iata !in destinations(from, q)) return emptyList()
+        if (days.isEmpty() || to.iata !in lowest(from, q)) return emptyList()
         val months = generateSequence(YearMonth.from(q.start)) { it.plusMonths(1) }.takeWhile { it <= YearMonth.from(q.end) }
         return months.toList().flatMap { month ->
             http.get("$API/${from.iata}/${to.iata}/cheapestPerDay", mapOf(
@@ -276,13 +290,13 @@ class Ryanair(private val http: Http) : FareFinder {
         }.filter { it.depart.toLocalDate() in days }
     }
 
-    private suspend fun destinations(from: Airport, q: Query): Set<String> =
-        http.get(API, mapOf(
+    override suspend fun lowest(from: Airport, q: Query): Map<String, Double> =
+        if (q.cabinBag) emptyMap() else http.get(API, mapOf(
             "departureAirportIataCode" to from.iata, "currency" to "EUR", "limit" to "300",
             "outboundDepartureDateFrom" to q.start.toString(), "outboundDepartureDateTo" to q.end.toString()), 24.hours) { body ->
-            Json.parseToJsonElement(body).jsonObject.list("fares").map {
-                it.jsonObject.getValue("outbound").jsonObject.getValue("arrivalAirport").jsonObject.text("iataCode")
-            }.toSet()
+            Json.parseToJsonElement(body).jsonObject.list("fares").map { it.jsonObject.getValue("outbound").jsonObject }.associate {
+                it.getValue("arrivalAirport").jsonObject.text("iataCode") to (it["price"].obj()?.number("value") ?: 0.0)
+            }
         }
 
     private fun leg(fare: JsonObject, from: Airport, to: Airport, adults: Int): Leg? {

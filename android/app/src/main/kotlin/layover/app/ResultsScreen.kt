@@ -155,6 +155,7 @@ private fun TripCard(trip: Trip, club: Boolean, onClick: () -> Unit) {
             Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyLarge)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium, color = muted)
             val saved = if (club) trip.legs.sumOf { WizzClub.discount(it, trip.adults) } else 0.0
+            trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             trip.taxiText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
             if (saved > 0) Text("Includes ${euros(saved)} club discount", style = MaterialTheme.typography.bodySmall, color = muted)
         }

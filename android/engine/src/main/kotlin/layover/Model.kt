@@ -32,6 +32,9 @@ data class Segment(
 /** A price that a railway publishes, last [checked] on its site. The ticket has to be bought at least [daysAhead] days before the ride. */
 data class Tariff(val checked: LocalDate, val daysAhead: Int)
 
+/** What several flights cost in one booking, and where. */
+data class Offer(val fare: Double, val url: String)
+
 /** One stage of a trip. [fare] is in EUR for the whole party, before any discount. For a train without a [tariff] it's a guess. */
 data class Leg(
     val mode: Mode,
@@ -48,6 +51,10 @@ data class Leg(
     val cabinBag: Boolean = false,
     val url: String = "",
     val tariff: Tariff? = null,
+    /** Direct flights to book one by one. [fare] is for all of them. */
+    val tickets: List<Leg> = emptyList(),
+    /** The same flights in one booking, if a price for that is known. */
+    val together: Offer? = null,
 ) {
     val duration: Duration get() = Duration.between(depart, arrive)
 
@@ -74,10 +81,10 @@ data class Leg(
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
 }
 
-/** The time in a [city] on the way, between a ride and the flight. */
+/** The time in a [city] on the way, between a ride and a flight or between two flights. */
 data class Stay(val city: String, val nights: Int, val time: Duration)
 
-/** [stays] has one for each end of the flight that a bus or train connects. */
+/** [stays] has one wherever a ride or a flight follows another. */
 data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = emptyList()) {
     val depart: ZonedDateTime get() = legs.first().depart
     val arrive: ZonedDateTime get() = legs.last().arrive
@@ -105,7 +112,8 @@ object WizzClub {
 
     /** None with a cabin bag: Wizz Air sells it on top, and how much of the price is the fare isn't known. */
     fun discount(leg: Leg, adults: Int): Double =
-        if (leg.isWizz && !leg.cabinBag && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
+        if (leg.tickets.isNotEmpty()) leg.tickets.sumOf { discount(it, adults) }
+        else if (leg.isWizz && !leg.cabinBag && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
 }
 
 fun Leg.price(adults: Int, wizzClub: Boolean): Double =

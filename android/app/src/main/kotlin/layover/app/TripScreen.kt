@@ -106,21 +106,35 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
             Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = muted)
+            leg.ticketPrices(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (train) Text(
                 listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary,
             )
             leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
+            leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (ticket in leg.tickets) {
+                    val url = if (ticket.isWizz) ticket.wizzUrl(adults) else ticket.url
+                    FilledTonalButton(onClick = { links.openUri(url) }) { Text("Open ${if (ticket.isWizz) "Wizz Air" else ticket.site()} for ${ticket.airports()}") }
+                }
+                leg.together?.let { OutlinedButton(onClick = { links.openUri(it.url) }) { Text("Open Kiwi for both") } }
                 if (leg.isWizz) FilledTonalButton(onClick = { links.openUri(leg.wizzUrl(adults)) }) { Text("Open Wizz Air") }
                 if (leg.url.isNotEmpty()) {
-                    val site = if (train) siteName(leg.url) else if (!flight) "FlixBus" else if ("ryanair.com" in leg.url) "Ryanair" else "Kiwi"
+                    val site = leg.site()
                     if (leg.isWizz) OutlinedButton(onClick = { links.openUri(leg.url) }) { Text("Open $site") }
                     else FilledTonalButton(onClick = { links.openUri(leg.url) }) { Text("Open $site") }
                 }
             }
         }
     }
+}
+
+private fun Leg.site(): String = when {
+    mode == Mode.TRAIN -> siteName(url)
+    mode != Mode.FLIGHT -> "FlixBus"
+    "ryanair.com" in url -> "Ryanair"
+    else -> "Kiwi"
 }
 
 @Composable
