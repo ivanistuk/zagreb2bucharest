@@ -145,7 +145,13 @@ fun SearchScreen(model: LayoverViewModel) {
                     StepButton("+", "One adult more", form.adults < 9) { model.edit { copy(adults = adults + 1) } }
                 }
                 HorizontalDivider(Modifier.padding(start = 16.dp))
-                SwitchRow("Wizz Discount Club", "€10 off Wizz Air fares from €29.99, for you and one companion", model.settings.wizzClub) {
+                SwitchRow("Cabin bag", "Flight prices with one for each adult, not just a small bag under the seat", form.cabinBag) {
+                    model.edit { copy(cabinBag = it) }
+                }
+                HorizontalDivider(Modifier.padding(start = 16.dp))
+                val club = if (form.cabinBag) "Not counted with a cabin bag, because Kiwi doesn't say how much of the price is the fare"
+                else "€10 off Wizz Air fares from €29.99, for you and one companion"
+                SwitchRow("Wizz Discount Club", club, model.settings.wizzClub) {
                     model.change { copy(wizzClub = it) }
                 }
             }
@@ -190,6 +196,7 @@ private fun Form.describe() = listOfNotNull(
     "rides up to ${hoursLabel(maxRideHours)}".takeIf { maxRideHours != 5f },
     "no trains".takeIf { !trains },
     "not at night".takeIf { avoidNight },
+    "cabin bag".takeIf { cabinBag },
 ).joinToString(" · ")
 
 @Composable

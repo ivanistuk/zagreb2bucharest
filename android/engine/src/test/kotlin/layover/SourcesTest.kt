@@ -116,6 +116,16 @@ class KiwiTest {
     }
 
     @Test
+    fun `each adult gets a cabin bag on request`() = runBlocking {
+        val asked = mutableListOf<JsonObject>()
+        val kiwi = Kiwi(http { body, _ -> asked += arguments(body); 200 to page(listOf(itinerary(START).replace("\"cabinBag\":0", "\"cabinBag\":2"))) })
+        val legs = listOf(true, false).map { kiwi.cheapest(airports("BUD"), airports("BBU"), Query(ZAG, BUH, START, START, adults = 2, cabinBag = it)).single() }
+        assertEquals("[1,1]", asked[0]["adults_hand_bags"].toString())
+        assertTrue("adults_hand_bags" !in asked[1])
+        assertTrue(legs.all { it.cabinBag })
+    }
+
+    @Test
     fun `long airport lists are split`() = runBlocking {
         val asked = mutableListOf<Int>()
         val kiwi = Kiwi(http { body, _ ->
@@ -170,6 +180,12 @@ class OtherSourcesTest {
         val ryanair = Ryanair(http { _, n -> 200 to if (n == 1) routes else fares })
         val leg = ryanair.cheapestPerDay(Airports["VIE"]!!, Airports["OTP"]!!, Query(ZAG, BUH, START, START.plusDays(9), adults = 2)).single()
         assertEquals(67.98, leg.fare, 1e-9)
+    }
+
+    @Test
+    fun `Ryanair's own fares never include a cabin bag, so they are left out`() = runBlocking {
+        val ryanair = Ryanair(http { _, _ -> error("Nothing to ask") })
+        assertEquals(emptyList(), ryanair.cheapestPerDay(Airports["VIE"]!!, Airports["OTP"]!!, Query(ZAG, BUH, START, START, cabinBag = true)))
     }
 }
 

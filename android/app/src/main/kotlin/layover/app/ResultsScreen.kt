@@ -114,7 +114,7 @@ private fun Trips(model: LayoverViewModel, search: Search.Done, insets: PaddingV
                         modifier = Modifier.semantics { contentDescription = "Worth paying to save an hour, for sorting" },
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Discount Club") })
+                        if (!model.settings.form.cabinBag) FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Discount Club") })
                         FilterChip(all, { all = !all }, { Text("Show all ${search.result.trips.size}") })
                     }
                 }

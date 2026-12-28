@@ -22,6 +22,11 @@ fun euros(amount: Double): String = "€${amount.roundToInt()}"
 /** Most train prices are only a guess, so a trip with one says so. */
 fun Trip.priceText(wizzClub: Boolean): String = (if (estimated) "about " else "") + euros(price(wizzClub))
 
+/** What the price of the trip leaves open. */
+fun Trip.priceNote(): String = "Prices can change until you book. Transfers are estimates, and " +
+    if (legs.any { it.mode == Mode.FLIGHT } && legs.all { it.mode != Mode.FLIGHT || it.cabinBag }) "bigger bags may cost extra. Check that the cabin bag is on your booking."
+    else "bags may cost extra."
+
 /** Where the price of a train comes from, and what it takes to get it. */
 fun Leg.trainPriceText(): String {
     val known = tariff

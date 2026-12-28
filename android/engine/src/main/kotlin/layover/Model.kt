@@ -41,6 +41,7 @@ data class Leg(
     val number: String = "",
     val changes: Int = 0,
     val segments: List<Segment> = emptyList(),
+    /** Whether [fare] includes a cabin bag for everyone, not just a small one under the seat. */
     val cabinBag: Boolean = false,
     val url: String = "",
     val tariff: Tariff? = null,
@@ -92,8 +93,9 @@ object WizzClub {
     const val FARE_FROM = 29.99
     const val PEOPLE = 2
 
+    /** None with a cabin bag: Wizz Air sells it on top, and how much of the price is the fare isn't known. */
     fun discount(leg: Leg, adults: Int): Double =
-        if (leg.isWizz && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
+        if (leg.isWizz && !leg.cabinBag && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
 }
 
 fun Leg.price(adults: Int, wizzClub: Boolean): Double =
@@ -129,6 +131,8 @@ data class Query(
     val trains: Boolean = true,
     /** Nothing on the move between [NIGHT_FROM] and [NIGHT_TO]. Staying in a city overnight is fine. */
     val avoidNight: Boolean = false,
+    /** Flight prices with a cabin bag for each adult. */
+    val cabinBag: Boolean = false,
     val fridayFrom: LocalTime = LocalTime.of(16, 0),
     val airportMinutes: Long = 120,
     val delayMinutes: Long = 45,

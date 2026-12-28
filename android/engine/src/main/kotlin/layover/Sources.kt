@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -26,6 +27,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 interface GroundSource {
@@ -196,6 +198,7 @@ class Kiwi(private val http: Http) : FlightSource {
                     put("currency", "EUR")
                     put("max_sector_stopovers", changes)
                     put("sort", sort)
+                    if (q.cabinBag) putJsonArray("adults_hand_bags") { repeat(q.adults) { add(1) } } // sorts by the price with them, too
                     if (q.weekendOnly) put("fly_days", "5,6,0")
                     if (q.avoidNight) { // or night flights could fill the page
                         put("dtime_from", NIGHT_TO + q.airportMinutes / 60)
@@ -254,12 +257,12 @@ class Kiwi(private val http: Http) : FlightSource {
     }
 }
 
-/** Ryanair's own fare finder: sometimes a little cheaper than Kiwi. Undocumented, so it can change. */
+/** Ryanair's own fare finder: sometimes a little cheaper than Kiwi, but only without bags. Undocumented, so it can change. */
 class Ryanair(private val http: Http) : FareFinder {
 
     override suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query): List<Leg> {
         val days = q.days.toSet()
-        if (days.isEmpty() || to.iata !in destinations(from, q)) return emptyList()
+        if (q.cabinBag || days.isEmpty() || to.iata !in destinations(from, q)) return emptyList()
         val months = generateSequence(YearMonth.from(q.start)) { it.plusMonths(1) }.takeWhile { it <= YearMonth.from(q.end) }
         return months.toList().flatMap { month ->
             http.get("$API/${from.iata}/${to.iata}/cheapestPerDay", mapOf(

@@ -85,6 +85,15 @@ class FormatTest {
     }
 
     @Test
+    fun `a trip says which bags its price leaves out`() {
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
+        fun note(vararg legs: Leg) = Trip(legs.toList(), 1).priceNote()
+        assertTrue("bigger bags may cost extra" in note(bus, TO_BANEASA.copy(cabinBag = true)))
+        assertTrue("and bags may cost extra" in note(bus, TO_BANEASA))
+        assertTrue("and bags may cost extra" in note(bus))
+    }
+
+    @Test
     fun `the Wizz Air link holds route, date and people`() {
         assertEquals("https://www.wizzair.com/en-gb/booking/select-flight/BUD/BBU/2027-02-02/null/2/0/0/null", TO_BANEASA.wizzUrl(2))
     }
@@ -109,6 +118,7 @@ class FormTest {
         assertNull(Form(from = zagreb).toQuery(10f))
         assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(10f)?.origin?.name)
         assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, avoidNight = it).toQuery(10f)?.avoidNight })
+        assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, cabinBag = it).toQuery(10f)?.cabinBag })
     }
 
     @Test

@@ -60,7 +60,7 @@ fun TripScreen(trip: Trip, club: Boolean, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium, color = muted,
                 )
             }
-            Text("Prices can change until you book. Transfers are estimates, and bags may cost extra.", style = MaterialTheme.typography.bodyMedium, color = muted)
+            Text(trip.priceNote(), style = MaterialTheme.typography.bodyMedium, color = muted)
             if (trip.byTrain) TrainCredit()
         }
     }
@@ -107,7 +107,7 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
             val facts = listOfNotNull(
                 leg.duration.short(),
                 (if (leg.changes == 1) "1 change" else "${leg.changes} changes").takeIf { leg.changes > 0 && !flight },
-                "cabin bag included".takeIf { leg.cabinBag },
+                (if (adults == 1) "cabin bag included" else "cabin bag included for each").takeIf { leg.cabinBag },
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
             Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = muted)

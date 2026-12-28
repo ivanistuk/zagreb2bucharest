@@ -349,6 +349,10 @@ class WizzClubTest {
     }
 
     @Test
+    fun `not with a cabin bag, because the fare without it isn't known`() =
+        assertEquals(64.52, flight(FRIDAY, "10:10", "12:30", 64.52).copy(cabinBag = true).price(1, true))
+
+    @Test
     fun `the discount can change which trip is best`() {
         val wizz = Trip(listOf(flight(FRIDAY, "10:00", "15:00", 60.0)), 1)
         val other = Trip(listOf(flight(FRIDAY, "10:00", "15:00", 55.0, "Ryanair")), 1)
