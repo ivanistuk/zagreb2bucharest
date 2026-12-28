@@ -64,6 +64,7 @@ private class FakeFlights(val legs: List<Leg>, val error: SourceException? = nul
         if (error != null) throw error
         return legs.filter { leg -> from.any { it.iata == leg.from } && to.any { it.iata == leg.to } && leg.changes <= changes }
     }
+    override suspend fun cheapestOfOthers(from: List<Airport>, to: List<Airport>, q: Query) = cheapest(from, to, q).filter { leg -> leg.segments.none { it.isRyanair } }
     override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = cheapest(from, to, q, 1)
 }
 
@@ -412,6 +413,7 @@ class PlannerTest {
         val elsewhere = object : FlightSource {
             override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean) = emptyList<Leg>()
             override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int) = listOf(changing.copy(from = "TSF"), changing.copy(to = "SOF"))
+            override suspend fun cheapestOfOthers(from: List<Airport>, to: List<Airport>, q: Query) = emptyList<Leg>()
             override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = emptyList<Leg>()
             override suspend fun together(leg: Leg, q: Query) = null
         }
@@ -619,6 +621,32 @@ class PlannerTest {
         // Not when the night is kept free of travel and the second flight leaves at 6.
         val early = listOf(fares[0], single("BGY", "OTP", FRIDAY.plusDays(1), "06:00", "08:10", 50.0))
         assertEquals(listOf(1, 0), listOf(false, true).map { search(emptyList(), emptyList(), early, query { copy(maxNights = 1, avoidNight = it) }).trips.size })
+    }
+
+    @Test
+    fun `one of the flights around a night can be another airline's`() = runTest {
+        suspend fun best(kiwi: Leg, vararg ryanair: Leg, nights: Int = 1): Trip? =
+            search(emptyList(), listOf(kiwi), ryanair.toList(), query { copy(maxNights = nights) }).trips.minByOrNull { it.price(false) }
+        val saturday = FRIDAY.plusDays(1)
+        val onward = single("FMM", "BBU", saturday, "14:10", "17:25", 54.0, "Wizz Air Malta")
+        val trip = best(onward, single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 30.0))
+        assertEquals(listOf("ZAG" to "FMM", "FMM" to "BBU") to 1, trip?.flights?.map { it.from to it.to } to trip?.nights)
+        assertEquals(84.0, trip?.flights?.sumOf { it.fare })
+        // Or the first one, where only the second is Ryanair's.
+        val first = single("ZAG", "BLQ", FRIDAY, "12:00", "13:10", 60.0, "Croatia Airlines")
+        val back = single("OTP", "BLQ", FRIDAY, "18:00", "19:10", 20.0) // Ryanair flies this way, so it flies the other one, too
+        assertEquals(listOf("Croatia Airlines", "Ryanair"), best(first, back, single("BLQ", "OTP", saturday, "15:00", "18:00", 25.0))?.flights?.map { it.carrier })
+        // Never from an airport that's too far from home, even if Kiwi offers it.
+        assertEquals(null, best(first.copy(from = "SPU"), back, single("BLQ", "OTP", saturday, "15:00", "18:00", 25.0)))
+        // The town takes a bus, even if FlixBus's stop is next to the airport.
+        val ground = object : GroundSource by FakeGround(emptyList()) {
+            override suspend fun findCities(text: String) = Airports["FMM"]!!.let { listOf(City("fmm", "Memmingen", "DE", it.lat + 0.01, it.lon)) }
+        }
+        val rides = Planner(ground, FakeFlights(listOf(onward)), FakeFares(listOf(single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 30.0)))).search(query { copy(maxNights = 1) })
+            .trips.single().legs.subList(2, 4)
+        assertEquals(listOf(2.0 to 20L, 2.0 to 20L), rides.map { it.fare to it.duration.toMinutes() })
+        // Without a night, there's nothing to look for.
+        assertEquals(null, best(onward, single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 30.0), nights = 0))
     }
 
     @Test
@@ -882,7 +910,7 @@ class GeoTest {
         assertEquals(0.0, price(1.0, "BUD")) // the bus stops there
         // Milan's fare isn't what it costs to get to Bergamo itself.
         assertEquals(listOf(10.0, 2.4), listOf(price(44.5, "BGY"), price(5.0, "BGY")))
-        assertEquals(35, Airports.fares.size)
+        assertEquals(36, Airports.fares.size)
         for ((iata, fare) in Airports.fares) assertTrue(iata in Airports.all && fare.km in 3.0..50.0 && fare.price in 0.5..20.0, iata)
     }
 

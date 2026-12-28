@@ -81,6 +81,10 @@ fun Period.text(): String = when {
     else -> "${start.format(SHORT)} – ${endInclusive.format(SHORT)}"
 }
 
+/** Which of the periods is being searched closely, and how many of the [looks] that takes. */
+fun lookingText(period: Period, looks: List<Period>, isSearched: (Period) -> Boolean): String =
+    "Searching ${period.text()} more closely" + (if (period in looks && looks.size > 1) ", ${looks.count(isSearched) + 1} of ${looks.size}" else "") + ". Better trips can still turn up."
+
 fun Duration.short(): String = when {
     toHours() == 0L -> "${toMinutes()}${NBSP}min"
     toMinutes() % 60 == 0L -> "${toHours()}${NBSP}h"

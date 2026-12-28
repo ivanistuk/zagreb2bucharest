@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.time.Instant
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -61,6 +62,14 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         private set
     private var looking: Job? = null
 
+    /** The one of the [periods] that is being searched closely. */
+    var lookingAt by mutableStateOf<Period?>(null)
+        private set
+
+    /** The [periods] to search closely without being asked, after the search of all of them. */
+    var looks by mutableStateOf(emptyList<Period>())
+        private set
+
     /** In the order they leave. */
     val savedTrips: List<SavedTrip> get() = trips.all
 
@@ -102,6 +111,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         close()
         closePeriod()
         closer = emptyMap()
+        looks = emptyList()
         searchCount++
         run(query)
     }
@@ -109,7 +119,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     /** Checks all prices on screen again. Until that's done, the trips stay as they are. */
     fun refresh() {
         val before = search as? Search.Done ?: return
-        period?.let { return look(it, refresh = true) }
+        period?.let { return lookAround(it, refresh = true) }
         run(settings.form.fromToday().toQuery(settings, pricesSince = Instant.now()) ?: return, before)
     }
 
@@ -119,6 +129,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         saved[SEARCHING] = true
         search = before?.copy(refreshing = true) ?: Search.Running(Step.CITIES)
         job?.cancel()
+        stopLooking()
         checkingSaved?.cancel() // two searches at once would be too much for Kiwi
         job = viewModelScope.launch {
             search = try {
@@ -138,9 +149,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
                 }
                 if (before != null) {
                     remember(query, whole, query.pricesSince)
-                    // Those prices are older now.
-                    closer = emptyMap()
-                    period?.let(::look)
+                    closer = emptyMap() // those prices are older now
                 }
                 for (period in result.outdated(since)) {
                     // The answers are saved, so this is quick.
@@ -148,25 +157,30 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
                     closer += period to Search.Done(newer)
                     result = result.without(period)
                 }
+                looks = result.worthALook(query.periods, settings.wizzClub, tripDay)
+                if (looking?.isActive != true) lookAround(period)
                 val done = Search.Done(result)
-                update(done.with(closer, period).result, last = period == null || isSearched(period))
+                update(done.with(closer, period).result)
                 done
             } catch (e: SourceException) {
-                if (before == null) closePeriod()
+                if (before == null) {
+                    closePeriod()
+                    stopLooking()
+                }
                 val problem = "The prices couldn't be checked again. ${e.advice()}"
                 before?.copy(result = before.result.noting(problem)) ?: Search.Failed(e.advice())
             }
         }
     }
 
-    /** Shows only the trips of one of the [periods] and searches it alone, which can find more. */
+    /** Shows only the trips of one of the [periods]. If it hasn't been searched closely, that's next. */
     fun open(period: Period) {
         this.period = period
         saved[PERIOD] = period.start.toString()
-        if (!isSearched(period)) look(period)
+        if (!isSearched(period) && period != lookingAt) lookAround(period)
     }
 
-    private fun isSearched(period: Period?) = closer[period]?.let { it.finished && !it.failed } ?: false
+    fun isSearched(period: Period): Boolean = closer[period]?.let { it.finished && !it.failed } ?: false
 
     /** Prices from before [since] are asked for again. */
     private suspend fun searchOnly(period: Period, all: Query, since: Instant, onPartial: (Result, Step) -> Unit = { _, _ -> }): Result = withContext(Dispatchers.Default) {
@@ -184,29 +198,59 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     /** Names the prices of a [period], whatever else the search is about. */
     private fun Query.key(period: Period) = "checked again ${origin.id} ${destination.id} ${period.start} ${period.endInclusive} $adults $cabinBag"
 
-    /** With [refresh], all prices of the [period] are checked again. */
-    private fun look(period: Period, refresh: Boolean = false) {
-        val before = closer[period]?.let { if (it.failed) it.result.copy(notes = emptyList()) else it.result } ?: Result(emptyList(), emptyList())
-        closer += period to Search.Done(before, Step.CITIES, refresh)
-        looking?.cancel()
+    /** Searches the [first] of the periods closely, and then all [looks]. Each one alone can find more trips than all at once. */
+    private fun lookAround(first: Period?, refresh: Boolean = false) {
+        stopLooking()
+        val next = first?.takeIf { refresh || !isSearched(it) }
+        next?.let { prepare(it, refresh) }
         looking = viewModelScope.launch {
             job?.join() // two searches at once would be too much for Kiwi
-            if (isSearched(period)) return@launch // by the main search, when reopening
-            val all = query ?: return@launch
-            val since = if (refresh) Instant.now() else checkedAgain(all, period)
-            // Then the main search has older prices for the same trips.
-            val newer = since != null && (search as? Search.Done)?.result?.outdated(mapOf(period to since))?.isNotEmpty() == true
-            val done = try {
-                val result = searchOnly(period, all, if (newer) since else all.pricesSince) { found, next -> if (!refresh && reopened(found)) closer += period to Search.Done(found, next) }
-                if (refresh) remember(all, period, since!!)
-                if (newer) (search as? Search.Done)?.let { search = it.copy(result = it.result.without(period)) }
-                update((search as? Search.Done)?.let { it.result.only(period) + result } ?: result, last = true)
-                Search.Done(result)
-            } catch (e: SourceException) {
-                Search.Done(before.noting(if (refresh) "The prices couldn't be checked again. ${e.advice()}" else "A closer search didn't work. ${e.advice()}"), failed = true)
-            }
-            closer += period to done
+            // Without an answer to one, there's no point in asking for the others.
+            if (next != null && !look(next, refresh)) return@launch
+            while (true) if (!look(looks.find { !isSearched(it) } ?: break)) break
         }
+    }
+
+    private fun stopLooking() {
+        looking?.cancel()
+        lookingAt?.let { closer -= it }
+        lookingAt = null
+    }
+
+    /** Shows that a closer search of the [period] is on its way. */
+    private fun prepare(period: Period, refresh: Boolean) {
+        val before = closer[period]?.let { if (it.failed) it.result.copy(notes = emptyList()) else it.result } ?: Result(emptyList(), emptyList())
+        closer += period to Search.Done(before, Step.CITIES, refresh)
+        lookingAt = period
+    }
+
+    /** Searches one [period] alone. With [refresh], all its prices are checked again. Says whether that worked. */
+    private suspend fun look(period: Period, refresh: Boolean = false): Boolean {
+        val all = query ?: return false
+        if (!refresh && isSearched(period)) { // by the main search, when reopening
+            lookingAt = null
+            return true
+        }
+        prepare(period, refresh)
+        val before = closer.getValue(period).result
+        val since = if (refresh) Instant.now() else checkedAgain(all, period)
+        // Then the main search has older prices for the same trips.
+        val newer = since != null && (search as? Search.Done)?.result?.outdated(mapOf(period to since))?.isNotEmpty() == true
+        val done = try {
+            val result = searchOnly(period, all, if (newer) since else all.pricesSince) { found, next ->
+                // In the whole list, trips are only added once at the end, so that it doesn't change all the time.
+                if (!refresh && this.period == period && reopened(found)) closer += period to Search.Done(found, next)
+            }
+            if (refresh) remember(all, period, since!!)
+            if (newer) (search as? Search.Done)?.let { search = it.copy(result = it.result.without(period)) }
+            Search.Done(result)
+        } catch (e: SourceException) {
+            Search.Done(before.noting(if (refresh) "The prices couldn't be checked again. ${e.advice()}" else "A closer search didn't work. ${e.advice()}"), failed = true)
+        }
+        closer += period to done
+        lookingAt = null
+        if (!done.failed) update((search as? Search.Done)?.let { it.result.only(period) + done.result } ?: done.result)
+        return !done.failed
     }
 
     private fun Result.noting(problem: String) = copy(notes = (notes + problem).distinct())
@@ -220,11 +264,15 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         return wanted == null
     }
 
-    /** Shows the new price of an open trip. After the [last] search, there's no trip to wait for any more. */
-    private fun update(result: Result, last: Boolean) {
-        openTrip?.let { wanted = it.trip.key() }
+    /** The day that the open or [wanted] trip leaves. */
+    private val tripDay: LocalDate? get() = openTrip?.trip?.depart?.toLocalDate() ?: saved.get<String>(TRIP_DAY)?.takeIf { wanted != null }?.let(LocalDate::parse)
+
+    /** Shows the new price of an open trip. After the last search of its day, there's no trip to wait for any more. */
+    private fun update(result: Result) {
+        val day = tripDay
+        openTrip?.takeIf { it.from == null }?.let { wanted = it.trip.key() }
         reopened(result)
-        if (!last) return
+        if (day != null && (looks + listOfNotNull(period)).any { day in it && !isSearched(it) }) return
         wanted = null
         if (openTrip == null) saved.remove<String>(TRIP) // it's gone
     }
@@ -232,6 +280,8 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     fun open(trip: Trip, checked: ClosedRange<Instant>?) {
         opened = OpenTrip(trip, checked)
         saved[TRIP] = trip.key()
+        saved[TRIP_DAY] = trip.depart.toLocalDate().toString()
+        wanted = null
         saved.remove<String>(SAVED_TRIP)
     }
 
@@ -239,6 +289,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         opened = trip.opened()
         saved[SAVED_TRIP] = trip.key
         saved.remove<String>(TRIP)
+        wanted = null
     }
 
     /** Opens the saved trip with this key, from a message about it. */
@@ -299,7 +350,6 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     }
 
     private fun closePeriod() {
-        looking?.cancel()
         period = null
         saved.remove<String>(PERIOD)
     }
@@ -310,6 +360,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
             period != null -> closePeriod()
             else -> {
                 job?.cancel()
+                stopLooking()
                 search = null
                 saved[SEARCHING] = false
                 close()
@@ -322,6 +373,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         const val SEARCHING = "searching"
         const val PERIOD = "period"
         const val TRIP = "trip"
+        const val TRIP_DAY = "tripDay"
         const val SAVED_TRIP = "savedTrip"
         const val COUNT = "count"
     }

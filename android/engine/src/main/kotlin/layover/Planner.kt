@@ -271,18 +271,29 @@ class Planner(
             .map { Candidate(it, firsts[it.from], lasts[it.to]) }.filter { it.hubs.size == 2 || it.flight.changes > 0 }
     }
 
-    /** Direct flights from [home] to cities on the way, and on from there to [away]. */
+    /**
+     * Direct flights from [home] to cities on the way, and on from there to [away]. One of the two is Ryanair's, as its
+     * fare finder knows where it flies. If there may be a night in between, the other one can be of any airline.
+     */
     private suspend fun halves(q: Query, home: List<Airport>, away: List<Airport>, notes: Notes): Pair<List<Leg>, List<Leg>> = coroutineScope {
+        fun List<Airport>.has(iata: String) = any { it.iata == iata }
         suspend fun lowest(from: List<Airport>) = from.map { a -> async { a to notes.orEmpty(NO_RYANAIR) { fares.lowest(a, q).toList() } } }.awaitAll()
-        suspend fun flights(from: List<Airport>, to: List<Airport>) =
+        /** The cities on the way that Ryanair connects to one of the [ends], cheapest first. */
+        suspend fun stops(ends: List<Airport>) = lowest(ends).flatMap { it.second }.filter { (iata, _) -> !(home + away).has(iata) }
+            .groupBy({ it.first }, { it.second }).mapNotNull { (iata, prices) -> Airports[iata]?.let { it to prices.min() } }.sortedBy { it.second }.take(MOST_CHANGES)
+        suspend fun ryanair(from: List<Airport>, to: List<Airport>) =
             from.flatMap { a -> to.map { b -> async { notes.orEmpty(NO_RYANAIR) { fares.cheapestPerDay(a, b, q) } } } }.awaitAll().flatten()
-        val ends = (home + away).map { it.iata }.toSet()
-        val there = lowest(home).flatMap { it.second }.filter { it.first !in ends }.groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
-        val near = there.entries.sortedBy { it.value }.mapNotNull { Airports[it.key] }.take(MOST_CHANGES)
-        val between = lowest(near).mapNotNull { (a, on) -> on.filter { b -> away.any { it.iata == b.first } }.minOfOrNull { it.second }?.let { a to it + there.getValue(a.iata) } }
+        suspend fun others(from: List<Airport>, to: List<Airport>) = notes.orEmpty(NO_FLIGHTS) { flights.cheapestOfOthers(from, to, q) }
+
+        val near = stops(home).toMap()
+        val night = q.maxNights > 0
+        val othersOnward = async { if (night) others(near.keys.toList(), away).filter { away.has(it.to) } else emptyList() }
+        // Ryanair flies its routes both ways.
+        val othersThere = async { if (night) others(home, stops(away).map { it.first }).filter { home.has(it.from) } else emptyList() }
+        val between = lowest(near.keys.toList()).mapNotNull { (a, on) -> on.filter { away.has(it.first) }.minOfOrNull { it.second }?.let { a to it + near.getValue(a) } }
             .sortedBy { it.second }.map { it.first }.take(BEST_CHANGES)
-        val onward = async { flights(between, away) }
-        flights(home, between) to onward.await()
+        val onward = async { ryanair((between + othersThere.await().mapNotNull { Airports[it.to] }).distinct(), away) + othersOnward.await() }
+        ryanair(home, (between + othersOnward.await().mapNotNull { Airports[it.from] }).distinct()) + othersThere.await() to onward.await()
     }
 
     /**
@@ -321,7 +332,8 @@ class Planner(
         pairs(halves.first, halves.second, maxOf(1, q.minNights)..q.maxNights, q).groupBy { (a, _) -> a.to }.map { (iata, flights) ->
             async {
                 val airport = Airports[iata] ?: return@async emptyList()
-                val km = kmToCity(airport)
+                // FlixBus may name a stop next to the airport, but for a night it's the town that counts.
+                val km = maxOf(kmToCity(airport), LEAST_KM)
                 flights.mapNotNull { (a, b) ->
                     val home = Airports[a.from] ?: return@mapNotNull null
                     val away = Airports[b.to] ?: return@mapNotNull null
@@ -531,6 +543,7 @@ class Planner(
         private const val MOST_OFFERS = 4 // bookings to look into, one search or two for each
         private const val MOST_FEE = 25.0 // per person, for several flights in one booking on Kiwi
         private const val CITY_KM = 20.0 // roughly how far a city is from its airport, if it isn't known
+        private const val LEAST_KM = 3.0
         private const val FAR_KM = 100.0 // farther than that, it's another city with the same name
         private const val NO_FLIGHTS = "Some flights are missing"
         private const val NO_RYANAIR = "Ryanair's own fares are incomplete"

@@ -136,6 +136,19 @@ class KiwiTest {
     }
 
     @Test
+    fun `other airlines' flights come in one search without Ryanair's`() = runBlocking {
+        val asked = mutableListOf<JsonObject>()
+        val kiwi = Kiwi(http { body, _ -> asked += arguments(body); 200 to page(List(15) { itinerary(START, "FMM") }) })
+        val q = Query(ZAG, BUH, START, START.plusDays(6))
+        assertEquals("FMM", kiwi.cheapestOfOthers(airports("BGY", "FMM"), airports("OTP", "BBU"), q).first().from)
+        assertEquals("BGY,FMM OTP,BBU FR,RK,RR 0", asked.single().let { a -> listOf("flyFrom", "flyTo", "exclude_airlines", "max_sector_stopovers").joinToString(" ") { a.str(it) } })
+        kiwi.cheapest(airports("BGY"), airports("OTP"), q)
+        assertTrue("exclude_airlines" !in asked.last())
+        // Without any city on the way, there's nothing to ask for.
+        assertEquals(0 to 2, kiwi.cheapestOfOthers(emptyList(), airports("OTP"), q).size to asked.size)
+    }
+
+    @Test
     fun `each adult gets a cabin bag on request`() = runBlocking {
         val asked = mutableListOf<JsonObject>()
         val kiwi = Kiwi(http { body, _ -> asked += arguments(body); 200 to page(listOf(itinerary(START).replace("\"cabinBag\":0", "\"cabinBag\":2"))) })

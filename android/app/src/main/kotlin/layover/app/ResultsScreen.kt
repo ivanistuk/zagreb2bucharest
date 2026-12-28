@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -102,6 +104,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
     val options = remember(result, club, hourValue) { Options(result.trips, hourValue.toDouble(), club) }
     val groups = remember(options, all) { options.ranked(all) }
     val tight = remember(result, club, hourValue) { rankTight(result.tight, result.trips, hourValue.toDouble(), club) }
+    val looking = model.lookingAt.takeIf { period == null }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val unit = if (model.settings.form.weekendOnly) "weekend" else "week"
 
@@ -128,13 +131,13 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
                     }
                 }
             }
-        } else if (search.finished) {
+        } else if (search.finished && looking == null) {
             item { Text(if (tight.isEmpty()) "No trips found" else "Only tight trips found", style = MaterialTheme.typography.titleLarge) }
         }
         if (period == null && model.periods.size > 1) item(key = "periods") { Periods(model, result.trips, unit) }
         val progress = when {
             search.refreshing -> "Checking the prices again, up to a minute"
-            search.finished -> null
+            search.finished -> looking?.let { lookingText(it, model.looks, model::isSearched) }
             period != null -> "Searching this $unit more closely, up to a minute"
             search.next == Step.TRAINS -> "Looking for trains, up to a minute"
             else -> "Trying longer ways, up to a minute"
@@ -156,14 +159,21 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
             if (groups.size > 1 || nights > 0) item(key = "nights $nights") {
                 GroupHeader(if (nights == 0) "Without a night on the way" else "With ${nights(nights)} on the way", "Lodging isn't in the price".takeIf { nights > 0 })
             }
-            items(trips) { trip -> TripCard(trip, club, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
+            trips(trips, "$nights") { trip -> TripCard(trip, club, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
         }
         if (tight.isNotEmpty()) {
             item(key = "tight") { GroupHeader("Tight, but cheaper or quicker", "Less time than you asked for. If you miss a flight, you pay for a new one yourself.") }
-            items(tight) { trip -> TripCard(trip, club) { model.open(trip, result.checked) } }
+            trips(tight, "tight") { trip -> TripCard(trip, club) { model.open(trip, result.checked) } }
         }
         if ((result.trips + tight).any { it.byTrain }) item { TrainCredit() }
     }
+}
+
+/** Each trip has a key, so that the ones on screen stay there when others are added above them. */
+private fun LazyListScope.trips(trips: List<Trip>, group: String, card: @Composable (Trip) -> Unit) {
+    val same = mutableMapOf<String, Int>()
+    val keys = trips.map { trip -> trip.key().let { key -> "$group $key ${same.merge(key, 1, Int::plus)}" } }
+    itemsIndexed(trips, key = { i, _ -> keys[i] }) { _, trip -> card(trip) }
 }
 
 @Composable
@@ -183,7 +193,7 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
     }
     val best = lowest.mapNotNull { it.second }.minOfOrNull { it.price(club) }?.let(::euros)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GroupHeader("Lowest price of each $unit", "Tap one for a closer search that can find better trips")
+        GroupHeader("Lowest price of each $unit", if (model.periods.size <= MOST_LOOKS) "Tap one to see only its trips" else "Tap one for a closer search that can find better trips")
         LazyRow(Modifier.toTheEdges(), contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(lowest) { (period, trip) ->
                 val isBest = trip != null && euros(trip.price(club)) == best

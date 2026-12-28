@@ -48,6 +48,9 @@ interface FlightSource {
     /** Only the few cheapest flights from any of the airports to any other, in one search. */
     suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int = 0): List<Leg>
 
+    /** The few cheapest direct flights of all airlines but Ryanair, in one search. */
+    suspend fun cheapestOfOthers(from: List<Airport>, to: List<Airport>, q: Query): List<Leg>
+
     /** The cheapest and the quickest flights with at most one change. */
     suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query): List<Leg>
 
@@ -200,6 +203,12 @@ class Kiwi(private val http: Http) : FlightSource {
         }
     }
 
+    override suspend fun cheapestOfOthers(from: List<Airport>, to: List<Airport>, q: Query): List<Leg> {
+        val first = q.days.firstOrNull() ?: return emptyList()
+        if (from.isEmpty() || to.isEmpty()) return emptyList()
+        return search(from.take(MOST_AIRPORTS), to.take(MOST_AIRPORTS), first, q.days.last(), q, 0, "price", without = RYANAIR)
+    }
+
     override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query): List<Leg> {
         val first = q.days.firstOrNull() ?: return emptyList()
         if (from.isEmpty() || to.isEmpty()) return emptyList()
@@ -216,7 +225,7 @@ class Kiwi(private val http: Http) : FlightSource {
 
     private suspend fun search(
         from: List<Airport>, to: List<Airport>, start: LocalDate, end: LocalDate, q: Query, changes: Int, sort: String, via: List<String> = emptyList(),
-        hour: Int? = null,
+        hour: Int? = null, without: String? = null,
     ): List<Leg> {
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -234,6 +243,7 @@ class Kiwi(private val http: Http) : FlightSource {
                     put("max_sector_stopovers", changes)
                     put("sort", sort)
                     if (via.isNotEmpty()) put("stopover_airports", via.joinToString(","))
+                    if (without != null) put("exclude_airlines", without)
                     if (q.cabinBag) putJsonArray("adults_hand_bags") { repeat(q.adults) { add(1) } } // sorts by the price with them, too
                     if (q.weekendOnly) put("fly_days", "5,6,0")
                     if (hour != null) { // or a day with many flights wouldn't list them all
@@ -293,6 +303,7 @@ class Kiwi(private val http: Http) : FlightSource {
     private companion object {
         const val PAGE = 15 // the most results one search returns, cheapest first
         const val MOST_AIRPORTS = 25 // Kiwi refuses longer lists
+        const val RYANAIR = "FR,RK,RR" // with its British and its Polish airline
     }
 }
 

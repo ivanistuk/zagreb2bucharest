@@ -229,6 +229,32 @@ class FormatTest {
         assertEquals(Triple(listOf(18.0, 30.0, 10.0), listOf("main"), true), show(null))
         assertEquals(Triple(listOf(18.0, 10.0), listOf("closer"), false), show(first))
         assertEquals(Triple(listOf(30.0), listOf("main"), true), show(second))
+        // What went wrong there matters for the whole list, but not why a weekend has no trips.
+        fun notes(vararg looks: Search.Done) = main.with(listOf(first, second).zip(looks).toMap(), null).result.notes
+        val none = Search.Done(Result(emptyList(), listOf("nothing fits")))
+        assertEquals(listOf("main", "closer"), notes(look.copy(next = null), none))
+        assertEquals(listOf("main", "nothing fits"), notes(none.copy(failed = true)))
+    }
+
+    @Test
+    fun `every weekend gets a closer search, or the cheapest ones if there are many`() {
+        fun weekend(week: Long) = LocalDate.of(2027, 2, 5).plusWeeks(week).let { it..it.plusDays(2) }
+        fun trip(week: Long, fare: Double) = at(5, 8).plusWeeks(week).let { Trip(listOf(Leg(Mode.BUS, "Zagreb", "Budapest", it, it.plusHours(5), fare)), 1) }
+        fun looks(weeks: Int, day: LocalDate? = null) =
+            Result(listOf(trip(1, 50.0), trip(9, 10.0), trip(3, 30.0), trip(3, 90.0)), emptyList()).worthALook((0L until weeks).map(::weekend), false, day)
+        assertEquals((0L..2L).map(::weekend), looks(3))
+        assertEquals(listOf(1L, 0L, 2L).map(::weekend), looks(3, weekend(1).endInclusive)) // the one with the open trip first
+        assertEquals(emptyList(), looks(1)) // the same search again
+        // Those without any trips come last.
+        assertEquals(listOf(0L, 1L, 2L, 3L, 4L, 5L, 6L, 9L).map(::weekend), looks(12))
+    }
+
+    @Test
+    fun `a closer search says which weekend it's at`() {
+        val weekends = listOf(5, 12, 19).map { LocalDate.of(2027, 2, it).let { friday -> friday..friday.plusDays(2) } }
+        fun text(at: Int, looks: List<Period> = weekends) = lookingText(weekends[at], looks) { it == weekends[0] }.plain()
+        assertEquals("Searching 12–14 Feb more closely, 2 of 3. Better trips can still turn up.", text(1))
+        assertEquals("Searching 12–14 Feb more closely. Better trips can still turn up.", text(1, listOf(weekends[2])))
     }
 
     @Test

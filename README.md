@@ -5,7 +5,7 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, tight trips, saved trips, the lowest price of each weekend, real fares to and from airports and
+separate flight tickets, nights between flights, tight trips, saved trips, closer searches of each weekend, real fares to and from airports and
 Ryanair's own price for every one of its flights are only in the app.
 Neither needs a server, an account or a key.
 
@@ -60,8 +60,11 @@ own fares, and for the few trips with other airlines where it matters, Kiwi's pr
 does this if there's enough time to change at the same airport: 45 minutes more than you want to be there before a
 flight, so usually 2 h 45 min. You collect your bags and check in again. If you miss the second flight, you pay for a
 new one yourself. Kiwi's price can include its Connection Protection, which helps then: both bookings opened in December
-2026 had it, but Kiwi's terms only promise it for some. If you allow nights on the way, the app also tries one or more
-in the city between two Ryanair flights.
+2026 had it, but Kiwi's terms only promise it for some.
+
+**Nights between two flights:** if you allow nights on the way, the app also tries one or more in the city between two
+flights that are booked one by one. One of them is Ryanair's, the other can be of any airline, such as Zagreb → Memmingen
+with Ryanair and on to Bucharest with Wizz Air the next day. With a cabin bag, the app doesn't look for these.
 
 **Time at the airport** before a flight is 2 hours, unless you choose another time from 1 to 3 hours. After a bus or
 train, the app adds 45 minutes in case it's late.
@@ -73,8 +76,13 @@ is worth to you. Each one says where the time is short. For a quick change, take
 boarding pass ready.
 
 **Each weekend:** above the trips, the app shows the lowest price of each weekend, or of each week if the search isn't
-only about weekends. Tap one to see only its trips. The app then searches it alone, which takes up to a minute and
-sometimes finds better trips, because Kiwi only lists so many flights per search.
+only about weekends. Tap one to see only its trips.
+
+**Closer searches:** once the first results are there, the app searches each weekend or week alone, one after the other.
+That sometimes finds better trips, because Kiwi only lists so many flights per search. It takes about half a minute for each,
+and a line above the trips says which one it's at. You can use the results in the meantime. If you tap a weekend, it's
+next. With more than eight, the app does this for the eight with the lowest prices, and for any other one that you tap.
+Leaving the app can stop these searches.
 
 **Show all** lists every flight once, with the bus or train that's best for what an hour is worth to you. If others fit the
 same flight, the trip says how many, and its screen lists them.
@@ -100,7 +108,7 @@ an update of Ryanair's app can break it.
 
 **Share** on a trip's screen sends its times, prices and booking links as a message.
 
-**To and from airports:** for 35 airports, such as Zagreb, Budapest, Vienna and Bucharest, the app has the real fare of a
+**To and from airports:** for 36 airports, such as Zagreb, Budapest, Vienna and Bucharest, the app has the real fare of a
 usual bus or train to the city. For Zagreb, that's a ticket for city bus 290, not the quicker airport shuttle for about €8. The fares are in
 `android/engine/src/main/resources/layover/airport_fares.csv`, with where each one was seen: 16 on the
 site of the operator, the airport or the city, most others in travel guides. For Paris, it's the price planned for 2027. They were checked in
