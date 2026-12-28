@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +51,8 @@ import layover.Trip
 import layover.rank
 
 @Composable
-fun ResultsScreen(model: LayoverViewModel, search: Search) {
-    val form = model.settings.form
-    Scaffold(topBar = { BackBar("${form.from?.name} → ${form.to?.name}", model::back) }) { insets ->
+fun ResultsScreen(model: LayoverViewModel, search: Search, route: String) {
+    Scaffold(topBar = { BackBar(route, model::back) }) { insets ->
         when (search) {
             is Search.Running -> Middle(insets) {
                 CircularProgressIndicator()
@@ -106,25 +107,34 @@ private fun Trips(model: LayoverViewModel, search: Search.Done, insets: PaddingV
         } else {
             item {
                 Column {
-                    Row(Modifier.fillMaxWidth()) {
-                        Text("Worth paying to save an hour", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        Text(euros(hourValue.toDouble()), style = MaterialTheme.typography.titleMedium)
-                    }
+                    SliderHeader("Worth paying to save an hour", euros(hourValue.toDouble()))
                     Slider(
                         hourValue, { v -> model.change { copy(hourValue = v.roundToInt().toFloat()) } }, valueRange = 0f..40f, colors = sliderColors(),
                         modifier = Modifier.semantics { contentDescription = "Worth paying to save an hour, for sorting" },
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!model.settings.form.cabinBag) FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Discount Club") })
                         FilterChip(all, { all = !all }, { Text("Show all ${search.result.trips.size}") })
                     }
                 }
             }
         }
-        if (search.next != null) item(key = "next") {
+        val progress = when {
+            search.refreshing -> "Checking the prices again, up to a minute"
+            search.next == Step.TRAINS -> "Looking for trains, up to a minute"
+            search.next != null -> "Trying longer ways, up to a minute"
+            else -> null
+        }
+        if (progress != null) item(key = "progress") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(if (search.next == Step.TRAINS) "Looking for trains, up to a minute" else "Trying longer ways, up to a minute", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(progress, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (progress == null) item(key = "checked") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(search.result.checked?.text().orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = model::refresh) { Text("Refresh") }
             }
         }
         items(search.result.notes) { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -135,7 +145,7 @@ private fun Trips(model: LayoverViewModel, search: Search.Done, insets: PaddingV
                     if (nights > 0) Text("Lodging isn't in the price", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(trips) { trip -> TripCard(trip, club) { model.openTrip = trip } }
+            items(trips) { trip -> TripCard(trip, club) { model.open(trip) } }
         }
         if (search.result.trips.any { it.byTrain }) item { TrainCredit() }
     }

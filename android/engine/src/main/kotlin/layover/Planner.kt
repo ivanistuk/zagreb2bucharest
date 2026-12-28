@@ -1,6 +1,7 @@
 package layover
 
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -12,10 +13,12 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 
 enum class Step { CITIES, FLIGHTS, BUSES, LONGER, TRAINS }
 
-data class Result(val trips: List<Trip>, val notes: List<String>)
+/** [checked] is when the sites gave the prices, from the oldest to the newest. */
+data class Result(val trips: List<Trip>, val notes: List<String>, val checked: ClosedRange<Instant>? = null)
 
 /** A layover city: its airport plus the bus stops, or the station, that serve it. */
 data class Hub(val airport: Airport, val stops: List<Stop>, val byTrain: Boolean = false) {
@@ -50,11 +53,12 @@ class Planner(
     private val trains: TrainSource? = null,
 ) {
     /** [onPartial] gets the trips found so far and what is still being looked for. */
-    suspend fun search(q: Query, onStep: (Step) -> Unit = {}, onPartial: (Result, Step) -> Unit = { _, _ -> }): Result = coroutineScope {
+    suspend fun search(q: Query, onStep: (Step) -> Unit = {}, onPartial: (Result, Step) -> Unit = { _, _ -> }): Result = withContext(PriceCheck(q.pricesSince)) {
+        val prices = coroutineContext[PriceCheck]!!
         val notes = Notes()
         fun goOn(next: Step, found: List<Trip>) {
             onStep(next)
-            if (found.isNotEmpty()) onPartial(Result(found, notes.list()), next)
+            if (found.isNotEmpty()) onPartial(Result(found, notes.list(), prices.times), next)
         }
         onStep(Step.CITIES)
         val home = localAirports(q.origin)
@@ -117,7 +121,12 @@ class Planner(
         } else if (all.isEmpty() && (candidates + longer.await()).isNotEmpty()) {
             notes += "There are flights, but no bus or train fits them. Try a longer ride or a night on the way."
         }
-        Result(all, notes.list())
+        if (prices.incomplete) {
+            val none = prices.times?.let { it.endInclusive < q.pricesSince } ?: true
+            notes += if (none) "The prices couldn't be checked again, so they're the ones from before. Check your internet connection."
+            else "Some prices couldn't be checked again, so they're the ones from before."
+        }
+        Result(all, notes.list(), prices.times)
     }
 
     private fun tidy(trips: List<Trip>, q: Query): List<Trip> = trips.filter { allowed(it, q) }

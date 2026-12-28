@@ -104,7 +104,7 @@ class FlixBus(private val http: Http) : GroundSource {
         http.get("$API/search/service/v4/search", mapOf(
             "from_city_id" to from.id, "to_city_id" to to.id, "departure_date" to day.format(DOTTED),
             "products" to """{"adult":$adults}""", "currency" to "EUR", "locale" to "en",
-            "search_by" to "cities", "include_after_midnight_rides" to "1"), 6.hours) { body ->
+            "search_by" to "cities", "include_after_midnight_rides" to "1"), PRICES) { body ->
             val root = Json.parseToJsonElement(body).jsonObject
             val stations = root["stations"].obj()
             fun station(id: String, other: String) = stations?.get(id).obj()?.textOrNull("name") ?: other
@@ -230,7 +230,7 @@ class Kiwi(private val http: Http) : FlightSource {
                 }
             }
         }
-        return http.post("https://mcp.kiwi.com", body.toString(), 6.hours, ::parse)
+        return http.post("https://mcp.kiwi.com", body.toString(), PRICES, ::parse)
     }
 
     private fun Airport.kmTo(iata: String): Double =
@@ -288,7 +288,7 @@ class Ryanair(private val http: Http) : FareFinder {
         val months = generateSequence(YearMonth.from(q.start)) { it.plusMonths(1) }.takeWhile { it <= YearMonth.from(q.end) }
         return months.toList().flatMap { month ->
             http.get("$API/${from.iata}/${to.iata}/cheapestPerDay", mapOf(
-                "outboundMonthOfDate" to month.atDay(1).toString(), "currency" to "EUR"), 6.hours) { body ->
+                "outboundMonthOfDate" to month.atDay(1).toString(), "currency" to "EUR"), PRICES) { body ->
                 Json.parseToJsonElement(body).jsonObject.getValue("outbound").jsonObject.list("fares").map { it.jsonObject }
                     .mapNotNull { leg(it, from, to, q.adults) }
             }
@@ -311,7 +311,7 @@ class Ryanair(private val http: Http) : FareFinder {
         return http.get(API, mapOf(
             "departureAirportIataCode" to from.iata, "arrivalAirportIataCode" to to.iata, "currency" to "EUR",
             "outboundDepartureDateFrom" to day, "outboundDepartureDateTo" to day,
-            "outboundDepartureTimeFrom" to time, "outboundDepartureTimeTo" to time), 6.hours) { body ->
+            "outboundDepartureTimeFrom" to time, "outboundDepartureTimeTo" to time), PRICES) { body ->
             Json.parseToJsonElement(body).jsonObject.list("fares").mapNotNull { leg(it.jsonObject.getValue("outbound").jsonObject, from, to, q.adults) }
                 .find { it.depart.toInstant() == depart.toInstant() }
         }

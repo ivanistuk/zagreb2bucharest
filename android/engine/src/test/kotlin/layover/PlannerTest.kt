@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 
@@ -84,6 +85,25 @@ private suspend fun search(rides: List<Leg>, flights: List<Leg>, fares: List<Leg
     Planner(FakeGround(rides), FakeFlights(flights), FakeFares(fares)).search(q)
 
 class PlannerTest {
+    @Test
+    fun `the result says when its prices were checked, and which are still the old ones`() = runTest {
+        val old = Instant.parse("2026-12-28T08:00:00Z")
+        val new = Instant.parse("2026-12-28T12:00:00Z")
+        val fares = object : FareFinder by FakeFares() {
+            override suspend fun cheapestPerDay(from: Airport, to: Airport, q: Query): List<Leg> {
+                val check = currentCoroutineContext()[PriceCheck]!!
+                listOf(old, new).forEach(check::add)
+                check.incomplete = check.since >= new
+                return emptyList()
+            }
+        }
+        suspend fun search(q: Query) = Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), FakeFlights(listOf(flight(FRIDAY, "18:00", "19:30"))), fares).search(q)
+        assertEquals(old..new, search(query()).checked)
+        assertFalse(search(query()).notes.any { "checked again" in it })
+        assertTrue(search(query { copy(pricesSince = new) }).notes.any { it.startsWith("Some prices couldn't be checked again") })
+        assertTrue(search(query { copy(pricesSince = new.plusSeconds(1)) }).notes.any { it.startsWith("The prices couldn't be checked again") })
+    }
+
     @Test
     fun `finds bus plus flight via Budapest`() = runTest {
         val trip = search(listOf(bus(FRIDAY, "07:30", "12:20")), listOf(flight(FRIDAY, "18:00", "19:30"))).trips.single()

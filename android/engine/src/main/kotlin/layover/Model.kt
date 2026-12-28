@@ -165,6 +165,8 @@ data class Query(
     val details: Int = 45,
     /** Trips that leave before this moment are gone. */
     val now: Instant = Instant.MIN,
+    /** Prices that were checked before this moment are asked for again. */
+    val pricesSince: Instant = Instant.MIN,
 ) {
     /** Days a trip may involve a flight. */
     val days: List<LocalDate>

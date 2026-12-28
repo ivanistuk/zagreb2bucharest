@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -34,24 +35,26 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(model: LayoverViewModel = viewModel()) {
     val search = model.search
-    val trip = model.openTrip
+    val open = model.openTrip
+    val route = model.settings.form.let { "${it.from?.name} → ${it.to?.name}" }
     BackHandler(enabled = search != null) { model.back() }
     // Keeps the scroll position and "Show all" while a trip is open.
     val screens = rememberSaveableStateHolder()
     when {
         search == null -> screens.SaveableStateProvider("search") { SearchScreen(model) }
-        trip != null -> TripScreen(trip, model.settings.wizzClub, model::back)
-        else -> screens.SaveableStateProvider("results ${model.searchCount}") { ResultsScreen(model, search) }
+        open != null -> TripScreen(open, route, model.settings.wizzClub, model::back)
+        else -> screens.SaveableStateProvider("results ${model.searchCount}") { ResultsScreen(model, search, route) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackBar(title: String, onBack: () -> Unit) {
+fun BackBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
         title = { Text(title) },
         navigationIcon = {
             IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), contentDescription = "Back") }
         },
+        actions = actions,
     )
 }

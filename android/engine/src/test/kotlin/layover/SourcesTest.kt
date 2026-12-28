@@ -3,6 +3,7 @@ package layover
 import java.io.File
 import java.net.ConnectException
 import java.net.UnknownHostException
+import java.time.Instant
 import java.time.LocalDate
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -13,6 +14,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -279,6 +282,58 @@ class HttpTest {
     }
 
     private suspend fun Http.ask() = get("https://example.com/", emptyMap(), 1.hours) { it }
+
+    /** Prices at 0:00, 1:00 and so on, asked for with [check]. */
+    private class Prices(private val answer: (count: Int) -> Pair<Int, String>) {
+        var hour = 0
+        var asked = 0
+        private val cache = DiskCache(null) { hour.hours.inWholeMilliseconds }
+        suspend fun ask(check: PriceCheck, path: String = "", keep: Duration = PRICES, site: String = "example.com") = withContext(check) {
+            http(cache) { _, _ -> answer(++asked) }.get("https://$site/$path", emptyMap(), keep) { it }
+        }
+    }
+    private fun hour(hour: Int) = Instant.EPOCH.plusSeconds(hour * 3600L)
+
+    @Test
+    fun `a search knows when its prices were checked`() = runBlocking {
+        val prices = Prices { 200 to "$it" }
+        assertEquals(hour(0)..hour(0), PriceCheck(Instant.MIN).also { prices.ask(it) }.times)
+        prices.hour = 4
+        val later = PriceCheck(Instant.MIN)
+        assertEquals(listOf("1", "2"), listOf(prices.ask(later), prices.ask(later, "other")))
+        assertEquals(hour(0)..hour(4), later.times)
+        // A list of cities is no price.
+        assertNull(PriceCheck(Instant.MIN).also { prices.ask(it, "cities", 30.days) }.times)
+    }
+
+    @Test
+    fun `old prices are only asked for again when that's wanted`() = runBlocking {
+        val prices = Prices { 200 to "$it" }
+        prices.ask(PriceCheck(Instant.MIN))
+        prices.ask(PriceCheck(Instant.MIN), "cities", 30.days)
+        prices.hour = 1
+        val again = PriceCheck(hour(1))
+        assertEquals(listOf("3", "3"), List(2) { prices.ask(again) })
+        assertEquals("2", prices.ask(again, "cities", 30.days))
+        assertEquals(hour(1)..hour(1) to false, again.times to again.incomplete)
+    }
+
+    @Test
+    fun `an older price is better than none`() = runBlocking {
+        val prices = Prices { if (it <= 3 || it == 7) 200 to "$it" else if (it == 4) 400 to "no" else throw UnknownHostException() }
+        listOf("a", "b").forEach { prices.ask(PriceCheck(Instant.MIN), it) }
+        prices.ask(PriceCheck(Instant.MIN), site = "example.org")
+        prices.hour = 1
+        val again = PriceCheck(hour(1))
+        assertEquals("1", prices.ask(again, "a"))
+        assertEquals(hour(0)..hour(0) to true, again.times to again.incomplete)
+        // A site that can't be found is only tried once more, but others are still asked.
+        repeat(5) { assertEquals("2", prices.ask(again, "b")) }
+        assertEquals(6, prices.asked)
+        assertEquals("7", prices.ask(again, site = "example.org"))
+        assertFailsWith<OfflineException> { prices.ask(again, "c") }
+        Unit
+    }
 
     @Test
     fun `the same question asked several times at once is sent once`() = runBlocking {

@@ -1,7 +1,9 @@
 package layover.app
 
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -25,11 +27,24 @@ private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
 fun euros(amount: Double): String = "€${amount.roundToInt()}"
 
+/** "€44.88" */
+fun cents(amount: Double): String = "€%.2f".format(Locale.ENGLISH, amount)
+
 /** Most train prices are only a guess, so a trip with one says so. */
 fun Trip.priceText(wizzClub: Boolean): String = (if (estimated) "about " else "") + euros(price(wizzClub))
 
+/** "Prices checked at 14:52", or between two times if they're more than a few minutes apart. Says the day if it isn't today. */
+fun ClosedRange<Instant>.text(now: ZonedDateTime = ZonedDateTime.now()): String {
+    fun label(time: Instant) = time.atZone(now.zone).let { if (it.toLocalDate() == now.toLocalDate()) it.time() else it.dayAndTime() }
+    return if (Duration.between(start, endInclusive) < Duration.ofMinutes(5)) "Prices checked at ${label(start)}"
+    else "Prices checked between ${label(start)} and ${label(endInclusive)}"
+}
+
+/** The same trip has the same key in a later search. */
+fun Trip.key(): String = legs.joinToString(" ") { "${it.mode} ${it.from} ${it.to} ${it.depart.toInstant()}" }
+
 /** What the price of the trip leaves open. */
-fun Trip.priceNote(): String = "Prices can change until you book. Transfers are estimates, and " +
+fun Trip.priceNote(checked: ClosedRange<Instant>?): String = (checked?.let { "${it.text()}. They" } ?: "Prices") + " can change until you book. Transfers are estimates, and " +
     if (legs.any { it.mode == Mode.FLIGHT } && legs.all { it.mode != Mode.FLIGHT || it.cabinBag }) "bigger bags may cost extra. Check that the cabin bag is on your booking."
     else "bags may cost extra."
 
@@ -164,7 +179,7 @@ fun Leg.warnings(): List<String> = if (mode != Mode.FLIGHT) emptyList() else seg
         when {
             tickets.isNotEmpty() -> "These are separate tickets: collect bags and check in again. If you miss the second flight, you pay for a new one yourself."
             single || a.carrier != b.carrier -> "The two flights ${if (single) "are" else "may be"} separate tickets: collect bags and check in again. " +
-                "If you miss the second one, Kiwi only pays if you bought its protection."
+                "If you miss the second one, Kiwi only helps if the booking has its Connection Protection. Kiwi's page says whether it's included."
             else -> null
         },
     )
@@ -175,11 +190,14 @@ fun Leg.airports(): String = "$from–$to"
 
 /** "ZAG–BGY €44.88, BGY–OTP €47.98", or null when there's only one ticket. */
 fun Leg.ticketPrices(club: Boolean, adults: Int): String? =
-    tickets.takeIf { it.isNotEmpty() }?.joinToString(", ") { "${it.airports()}$NBSP€%.2f".format(Locale.ENGLISH, it.price(adults, club)) }
+    tickets.takeIf { it.isNotEmpty() }?.joinToString(", ") { "${it.airports()}$NBSP${cents(it.price(adults, club))}" }
 
 /** Kiwi's price for flights that are cheaper one by one. */
 fun Leg.togetherText(): String? =
-    together?.let { "In one booking on Kiwi, they cost €%.2f. Kiwi only pays for a missed flight if you also buy its protection.".format(Locale.ENGLISH, it.fare) }
+    together?.let {
+        "In one booking on Kiwi, they cost ${cents(it.fare)}. That can include Kiwi's Connection Protection, which helps if a late or cancelled flight " +
+            "makes you miss the next one. Kiwi's page says whether it's included."
+    }
 
 /** "2 flight tickets, or €147 with one Kiwi booking", or null when the flights aren't booked one by one. */
 fun Trip.bookingText(club: Boolean): String? {
@@ -202,3 +220,59 @@ fun Leg.discountNote(club: Boolean, adults: Int): String? =
 /** Wizz Air's own booking page. The club discount only counts there, not on Kiwi. */
 fun Leg.wizzUrl(adults: Int): String =
     "https://www.wizzair.com/en-gb/booking/select-flight/$from/$to/${depart.toLocalDate()}/null/$adults/0/0/null"
+
+/** "Ryanair + Wizz Air FR2749 + W43100" */
+fun Leg.title(): String =
+    if (mode == Mode.TRAIN) number.ifEmpty { "Train" } else listOf(carrier, number).filter { it.isNotEmpty() }.joinToString(" ")
+
+fun Leg.priceText(club: Boolean, adults: Int): String = if (mode == Mode.TRAIN && tariff == null) "about ${euros(fare)}" else cents(price(adults, club))
+
+data class Stop(val time: ZonedDateTime, val place: String)
+
+/** Where each bus, train or plane of a leg starts and ends. */
+fun Leg.hops(): List<Pair<Stop, Stop>> = segments.map { s ->
+    fun name(code: String, city: String) = if (mode == Mode.FLIGHT) "${airportName(code, city)} ($code)" else city
+    Stop(s.depart, name(s.from, s.fromCity)) to Stop(s.arrive, name(s.to, s.toCity))
+}.ifEmpty { listOf(Stop(depart, from) to Stop(arrive, to)) }
+
+/** A page to book on. [best] are the ones to book on for the price that the app shows, the others are alternatives. */
+data class BookingLink(val site: String, val url: String, val best: Boolean = true)
+
+fun Leg.links(adults: Int): List<BookingLink> = buildList {
+    for (ticket in tickets) {
+        add(if (ticket.isWizz) BookingLink("Wizz Air for ${ticket.airports()}", ticket.wizzUrl(adults)) else BookingLink("${ticket.site()} for ${ticket.airports()}", ticket.url))
+    }
+    together?.let { add(BookingLink("Kiwi for both", it.url, best = false)) }
+    if (isWizz) add(BookingLink("Wizz Air", wizzUrl(adults)))
+    if (url.isNotEmpty()) add(BookingLink(site(), url, best = !isWizz))
+}
+
+private fun Leg.site(): String = when {
+    mode == Mode.TRAIN -> siteName(url)
+    mode != Mode.FLIGHT -> "FlixBus"
+    "ryanair.com" in url -> "Ryanair"
+    else -> "Kiwi"
+}
+
+/** The trip as a message for someone who travels along. [route] is "Zagreb → Bucharest". */
+fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?, zone: ZoneId = ZoneId.systemDefault()): String {
+    var day = depart.toLocalDate()
+    fun ZonedDateTime.label() = if (toLocalDate() == day) time() else dayAndTime().also { day = toLocalDate() }
+    val parts = legs.map { leg ->
+        if (leg.mode == Mode.TRANSFER) return@map "${leg.depart.label()} ${leg.transferText()}"
+        val stops = leg.hops().flatMap { listOf(it.first, it.second) }.map { "${it.time.label()} ${it.place}" }
+        val links = leg.links(adults).filter { it.best }.map { "${it.site}: ${it.url}" }
+        (listOf("${leg.title()}, ${leg.priceText(club, adults)}") + stops + listOfNotNull(leg.ticketPrices(club, adults)) + links).joinToString("\n")
+    }
+    val head = listOfNotNull(
+        "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",
+        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, discountText(club),
+    ).joinToString("\n")
+    val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
+    return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
+}
+
+fun Trip.people(): String = if (adults == 1) "1 adult" else "$adults adults"
+
+/** "11 h 56 min door to door" */
+fun Trip.timeText(): String = travelTime.short() + if (nights > 0) " travelling" else " door to door"

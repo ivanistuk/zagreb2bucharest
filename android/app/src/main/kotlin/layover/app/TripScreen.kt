@@ -1,5 +1,7 @@
 package layover.app
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +17,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -24,30 +27,36 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Duration
-import java.time.ZonedDateTime
 import layover.Leg
 import layover.Mode
-import layover.Trip
 import layover.WizzClub
-import layover.price
 
 @Composable
-fun TripScreen(trip: Trip, club: Boolean, onBack: () -> Unit) {
+fun TripScreen(open: OpenTrip, route: String, club: Boolean, onBack: () -> Unit) {
+    val trip = open.trip
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Scaffold(topBar = { BackBar(trip.depart.day(), onBack) }) { insets ->
+    val context = LocalContext.current
+    Scaffold(topBar = {
+        BackBar(trip.depart.day(), onBack) {
+            IconButton(onClick = { context.share("$route, ${trip.depart.day()}", trip.shareText(route, club, open.checked)) }) {
+                Icon(painterResource(R.drawable.ic_share), contentDescription = "Share this trip")
+            }
+        }
+    }) { insets ->
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column {
                 Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
-                val people = if (trip.adults == 1) "1 adult" else "${trip.adults} adults"
-                Text("$people, ${trip.travelTime.short()} " + if (trip.nights > 0) "travelling" else "door to door", style = MaterialTheme.typography.titleMedium)
+                Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
                 if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", color = muted)
             }
             trip.legs.forEachIndexed { i, leg ->
@@ -55,10 +64,15 @@ fun TripScreen(trip: Trip, club: Boolean, onBack: () -> Unit) {
                 if (leg.mode == Mode.TRANSFER) TransferRow(leg) else LegCard(leg, trip.adults, club)
             }
             trip.ticketsText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
-            Text(trip.priceNote(), style = MaterialTheme.typography.bodyMedium, color = muted)
+            Text(trip.priceNote(open.checked), style = MaterialTheme.typography.bodyMedium, color = muted)
             if (trip.byTrain) TrainCredit()
         }
     }
+}
+
+private fun Context.share(title: String, text: String) {
+    val message = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text)
+    startActivity(Intent.createChooser(message, null))
 }
 
 @Composable
@@ -86,18 +100,14 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
                     else -> R.drawable.ic_bus to "Bus"
                 }
                 Icon(painterResource(icon), contentDescription = name, tint = colors.of(leg.mode))
-                val title = if (train) leg.number.ifEmpty { "Train" } else listOf(leg.carrier, leg.number).filter { it.isNotEmpty() }.joinToString(" ")
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(if (train && leg.tariff == null) "about ${euros(leg.fare)}" else "€%.2f".format(leg.price(adults, club)), style = MaterialTheme.typography.titleMedium)
+                Text(leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
             }
-            if (leg.segments.isEmpty()) {
-                Stop(leg.depart, leg.from)
-                Stop(leg.arrive, leg.to)
-            }
-            leg.segments.forEachIndexed { i, s ->
-                if (i > 0) Text("Change here: ${Duration.between(leg.segments[i - 1].arrive, s.depart).short()}", style = MaterialTheme.typography.bodyMedium, color = muted)
-                Stop(s.depart, if (flight) "${airportName(s.from, s.fromCity)} (${s.from})" else s.fromCity)
-                Stop(s.arrive, if (flight) "${airportName(s.to, s.toCity)} (${s.to})" else s.toCity)
+            val hops = leg.hops()
+            hops.forEachIndexed { i, (start, end) ->
+                if (i > 0) Text("Change here: ${Duration.between(hops[i - 1].second.time, start.time).short()}", style = MaterialTheme.typography.bodyMedium, color = muted)
+                StopRow(start)
+                StopRow(end)
             }
             val facts = listOfNotNull(
                 leg.duration.short(),
@@ -115,35 +125,27 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
             leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (ticket in leg.tickets) {
-                    val url = if (ticket.isWizz) ticket.wizzUrl(adults) else ticket.url
-                    FilledTonalButton(onClick = { links.openUri(url) }) { Text("Open ${if (ticket.isWizz) "Wizz Air" else ticket.site()} for ${ticket.airports()}") }
-                }
-                leg.together?.let { OutlinedButton(onClick = { links.openUri(it.url) }) { Text("Open Kiwi for both") } }
-                if (leg.isWizz) FilledTonalButton(onClick = { links.openUri(leg.wizzUrl(adults)) }) { Text("Open Wizz Air") }
-                if (leg.url.isNotEmpty()) {
-                    val site = leg.site()
-                    if (leg.isWizz) OutlinedButton(onClick = { links.openUri(leg.url) }) { Text("Open $site") }
-                    else FilledTonalButton(onClick = { links.openUri(leg.url) }) { Text("Open $site") }
+                for (link in leg.links(adults)) {
+                    if (link.best) FilledTonalButton(onClick = { links.openUri(link.url) }) { Text("Open ${link.site}") }
+                    else OutlinedButton(onClick = { links.openUri(link.url) }) { Text("Open ${link.site}") }
                 }
             }
         }
     }
 }
 
-private fun Leg.site(): String = when {
-    mode == Mode.TRAIN -> siteName(url)
-    mode != Mode.FLIGHT -> "FlixBus"
-    "ryanair.com" in url -> "Ryanair"
-    else -> "Kiwi"
-}
-
 @Composable
-private fun Stop(time: ZonedDateTime, place: String) {
+private fun StopRow(stop: Stop) {
+    val day = @Composable { Text(stop.time.day(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    // With large text, the day next to the place leaves too little room for a long name.
+    val large = LocalDensity.current.fontScale >= 1.5f
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(time.time(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-        Text(place, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Text(time.day(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stop.time.time(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.weight(1f)) {
+            Text(stop.place, style = MaterialTheme.typography.bodyLarge)
+            if (large) day()
+        }
+        if (!large) day()
     }
 }
 

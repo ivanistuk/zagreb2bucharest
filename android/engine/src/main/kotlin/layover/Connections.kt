@@ -4,7 +4,7 @@ import java.time.ZonedDateTime
 
 /*
  * Flights with a change, booked one by one. Kiwi sells the same flights as one booking, but with a fee of
- * about EUR 20 per person (seen in December 2026), and that alone doesn't pay for a missed flight.
+ * about EUR 20 per person (seen in December 2026). That price can include cover for a missed flight.
  */
 
 /** One leg out of direct flights that follow each other. */

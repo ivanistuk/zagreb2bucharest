@@ -1,12 +1,14 @@
 package layover.app
 
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -41,7 +43,7 @@ class FormatTest {
     @Test
     fun `a change names the airport and warns about separate tickets`() {
         assertEquals("via Milan Bergamo", Trip(listOf(VIA_BERGAMO), 1).route())
-        assertTrue("are separate tickets" in VIA_BERGAMO.warnings().single() && "Kiwi only pays if" in VIA_BERGAMO.warnings().single())
+        assertTrue("are separate tickets" in VIA_BERGAMO.warnings().single() && "Kiwi only helps if" in VIA_BERGAMO.warnings().single())
         assertEquals("direct", Trip(listOf(TO_BANEASA), 1).route())
     }
 
@@ -63,6 +65,8 @@ class FormatTest {
         assertEquals("€107" to "2 flight tickets, or €147 with one Kiwi booking", trip.priceText(true) to trip.bookingText(true))
         assertEquals("ZAG–BGY €44.88, BGY–OTP €47.98", both.ticketPrices(true, 2)?.plain())
         assertTrue("they cost €133.00" in both.togetherText()!!)
+        // Kiwi includes its protection in some bookings, so it isn't always extra.
+        assertTrue("Kiwi's page says whether it's included" in both.togetherText()!!)
         assertTrue("you pay for a new one yourself" in both.warnings().single())
         assertEquals("2 flight tickets", Trip(listOf(move, both.copy(together = null)), 2).bookingText(true))
         // Only Wizz Air's own price has the club discount, not Kiwi's.
@@ -172,10 +176,69 @@ class FormatTest {
     @Test
     fun `a trip says which bags its price leaves out`() {
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
-        fun note(vararg legs: Leg) = Trip(legs.toList(), 1).priceNote()
+        fun note(vararg legs: Leg) = Trip(legs.toList(), 1).priceNote(null)
         assertTrue("bigger bags may cost extra" in note(bus, TO_BANEASA.copy(cabinBag = true)))
         assertTrue("and bags may cost extra" in note(bus, TO_BANEASA))
         assertTrue("and bags may cost extra" in note(bus))
+    }
+
+    @Test
+    fun `prices say how old they are`() {
+        val now = at(2, 14, 30)
+        fun text(from: ZonedDateTime, to: ZonedDateTime = from) = (from.toInstant()..to.toInstant()).text(now).plain()
+        assertEquals("Prices checked at 14:26", text(at(2, 14, 26), at(2, 14, 30)))
+        assertEquals("Prices checked between 09:05 and 14:30", text(at(2, 9, 5), at(2, 14, 30)))
+        assertEquals("Prices checked at Mon 1 Feb, 23:10", text(at(1, 23, 10)))
+    }
+
+    @Test
+    fun `a trip is the same one after its price changes`() {
+        val trip = Trip(listOf(TO_BANEASA), 1)
+        assertEquals(trip.key(), Trip(listOf(TO_BANEASA.copy(fare = 90.0, url = "other")), 1).key())
+        assertNotEquals(trip.key(), Trip(listOf(TO_BANEASA.copy(depart = at(2, 17))), 1).key())
+    }
+
+    @Test
+    fun `every flight has a link to its best price first`() {
+        fun links(leg: Leg) = leg.links(2).map { it.site to it.best }
+        assertEquals(listOf("Wizz Air" to true, "Kiwi" to false), links(TO_BANEASA.copy(url = "https://www.kiwi.com/x")))
+        assertEquals(listOf("Ryanair" to true), links(flight(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9))).copy(url = "https://www.ryanair.com/x")))
+        val tickets = listOf(flight(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9))).copy(url = "https://www.ryanair.com/x"), TO_BANEASA)
+        assertEquals(listOf("Ryanair for ZAG–BGY" to true, "Wizz Air for BUD–BBU" to true, "Kiwi for both" to false), links(VIA_BERGAMO.copy(tickets = tickets, together = Offer(133.0, "kiwi"))))
+        assertEquals(emptyList(), links(VIA_BERGAMO))
+    }
+
+    @Test
+    fun `a shared trip has the times, prices and links`() {
+        val trip = Trip(listOf(
+            Leg(Mode.BUS, "Zagreb", "Budapest Népliget", at(1, 17, 5), at(1, 21), 34.37, "FlixBus", url = "https://shop.global.flixbus.com/x"),
+            Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 21), at(2, 16), 8.0), TO_BANEASA.copy(fare = 80.0, url = "https://www.kiwi.com/x"),
+            Leg(Mode.TRANSFER, "BBU", "Bucharest", at(2, 20, 30), at(2, 21), 6.0),
+        ), 2, listOf(Stay("Budapest", 1, Duration.ofMinutes(1101))))
+        val checked = at(1, 9).toInstant()..at(1, 14).toInstant()
+        assertEquals("""
+            Zagreb → Bucharest, Mon 1 Feb
+            €108 for 2 adults, 9 h 34 min travelling
+            1 night in Budapest, lodging not included
+            Includes €20 club discount
+
+            FlixBus, €34.37
+            17:05 Zagreb
+            21:00 Budapest Népliget
+            FlixBus: https://shop.global.flixbus.com/x
+
+            Tue 2 Feb, 15:21 Budapest to BUD airport, about 39 min, about €8
+
+            Wizz Air, €60.00
+            18:00 BUD (BUD)
+            20:00 Bucharest Băneasa (BBU)
+            Wizz Air: https://www.wizzair.com/en-gb/booking/select-flight/BUD/BBU/2027-02-02/null/2/0/0/null
+
+            20:30 BBU airport to Bucharest, about 30 min, about €6
+
+            Prices checked on Mon 1 Feb. They can change until you book.
+        """.trimIndent(), trip.shareText("Zagreb → Bucharest", true, checked, ZoneId.of("Europe/Zagreb")))
+        assertTrue(trip.shareText("Zagreb → Bucharest", false, null).endsWith("\n\nPrices can change until you book."))
     }
 
     @Test
@@ -210,6 +273,7 @@ class FormTest {
     fun `no search without both cities`() {
         assertNull(Form(from = zagreb).toQuery(10f))
         assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(10f)?.origin?.name)
+        assertEquals(listOf(Instant.MIN, Instant.EPOCH), Form(from = zagreb, to = zagreb).let { listOf(it.toQuery(10f), it.toQuery(10f, Instant.EPOCH)) }.map { it?.pricesSince })
         assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, avoidNight = it).toQuery(10f)?.avoidNight })
         assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, cabinBag = it).toQuery(10f)?.cabinBag })
     }

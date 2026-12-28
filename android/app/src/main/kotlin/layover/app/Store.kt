@@ -45,12 +45,13 @@ data class Form(
         return copy(start = today.toString(), end = maxOf(endDate, today.plusDays(length)).toString())
     }
 
-    fun toQuery(hourValue: Float): Query? {
+    /** Prices from before [pricesSince] are checked again. */
+    fun toQuery(hourValue: Float, pricesSince: Instant = Instant.MIN): Query? {
         return Query(
             origin = (from ?: return null).toCity(), destination = (to ?: return null).toCity(),
             start = startDate, end = endDate, adults = adults, maxRideHours = maxRideHours.toDouble(),
             minNights = minNights, maxNights = maxNights, weekendOnly = weekendOnly, trains = trains, avoidNight = avoidNight,
-            cabinBag = cabinBag, valuePerHour = hourValue.toDouble(), now = Instant.now(),
+            cabinBag = cabinBag, valuePerHour = hourValue.toDouble(), now = Instant.now(), pricesSince = pricesSince,
         )
     }
 }

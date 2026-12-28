@@ -57,8 +57,14 @@ plenty of trips by then, it only tries the longer ways most likely to be cheaper
 2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
 own fares, and for the few trips with other airlines where it matters, Kiwi's price for each single flight. It only
 does this if there are at least 2 h 45 min to change at the same airport. You collect your bags and check in again. If
-you miss the second flight, you pay for a new one yourself, and Kiwi only pays if you buy its protection too. If you
-allow nights on the way, the app also tries one or more in the city between two Ryanair flights.
+you miss the second flight, you pay for a new one yourself. Kiwi's price can include its Connection Protection, which
+helps then: both bookings opened in December 2026 had it, but Kiwi's terms only promise it for some. If you allow nights on
+the way, the app also tries one or more in the city between two Ryanair flights.
+
+**Age of the prices:** the app shows prices again for up to 6 hours without asking the sites, and says when they were checked.
+"Refresh" checks all of them again. If a site doesn't answer, the older price stays and the app says so.
+
+**Share** on a trip's screen sends its times, prices and booking links as a message.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such
@@ -132,7 +138,7 @@ A search never uses more than `--max-requests` (default 30).
   tool leaves 45 minutes of slack plus 2 hours at the airport (`--delay-minutes`, `--airport-minutes`).
 - Prices marked `~` (airport transfers) are estimates from distance. Bags aren't included.
 - On busy routes, only the cheapest flights are compared, not every departure.
-- Flights "with a change" may be separate tickets too, also in one booking on Kiwi. Kiwi only pays for a missed one if you buy its protection.
+- Flights "with a change" may be separate tickets too, also in one booking on Kiwi. Kiwi only helps with a missed one if the booking has its Connection Protection.
 - None of the free sources comes with a promise. FlixBus and Ryanair are read through undocumented
   endpoints, and Kiwi's server is meant for AI assistants. Any of them can change or stop, and this
   is for personal, non-commercial use only.
