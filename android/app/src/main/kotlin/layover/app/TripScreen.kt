@@ -48,18 +48,13 @@ fun TripScreen(trip: Trip, club: Boolean, onBack: () -> Unit) {
                 Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 val people = if (trip.adults == 1) "1 adult" else "${trip.adults} adults"
                 Text("$people, ${trip.travelTime.short()} " + if (trip.nights > 0) "travelling" else "door to door", style = MaterialTheme.typography.titleMedium)
-                if (trip.nights > 0) Text("${nights(trip.nights)} in ${trip.via}, lodging not included", color = muted)
+                if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", color = muted)
             }
             trip.legs.forEachIndexed { i, leg ->
                 if (i > 0) trip.pauseBefore(i)?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
                 if (leg.mode == Mode.TRANSFER) TransferRow(leg) else LegCard(leg, trip.adults, club)
             }
-            if (trip.legs.count { it.mode != Mode.TRANSFER } > 1) {
-                Text(
-                    "The ${if (trip.byTrain) "train" else "bus"} and the flight are separate tickets. If you miss one because the other is late, you pay for a new one yourself.",
-                    style = MaterialTheme.typography.bodyMedium, color = muted,
-                )
-            }
+            trip.ticketsText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             Text(trip.priceNote(), style = MaterialTheme.typography.bodyMedium, color = muted)
             if (trip.byTrain) TrainCredit()
         }
@@ -69,7 +64,7 @@ fun TripScreen(trip: Trip, club: Boolean, onBack: () -> Unit) {
 @Composable
 private fun TransferRow(leg: Leg) {
     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(painterResource(if (leg.fare > 0) R.drawable.ic_bus else R.drawable.ic_walk), contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painterResource(if (leg.byTaxi) R.drawable.ic_taxi else if (leg.fare > 0) R.drawable.ic_bus else R.drawable.ic_walk), contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(leg.transferText(), style = MaterialTheme.typography.bodyMedium)
     }
 }

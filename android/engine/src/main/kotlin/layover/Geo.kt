@@ -21,6 +21,9 @@ data class Airport(
     val lon: Double,
     val large: Boolean,
 ) {
+    /** Whether a bus or train to the city runs all night. */
+    val nightBus: Boolean get() = iata in Airports.nightBuses
+
     val zone: ZoneId
         get() = when {
             country == "ES" && lon < -12 -> ZoneId.of("Atlantic/Canary")
@@ -41,6 +44,14 @@ object Airports {
     fun near(lat: Double, lon: Double, radiusKm: Double): List<Pair<Airport, Double>> =
         all.values.map { it to distanceKm(lat, lon, it.lat, it.lon) }
             .filter { it.second <= radiusKm }.sortedBy { it.second }
+
+    /**
+     * Airports with a bus or train at least every 70 minutes between midnight and 4:30, both ways. Checked in
+     * December 2026 with Transitous, and for Athens, Bucharest, Madrid and Vienna on other sites.
+     */
+    internal val nightBuses = setOf(
+        "AMS", "ARN", "ATH", "BBU", "BCN", "BER", "BUD", "CDG", "CIA", "CPH", "HEL", "LGW", "LHR", "LIS", "LTN", "MAD", "ORY", "OTP", "SKG", "VIE",
+    )
 
     internal val zones: Map<String, String> = """
         AL Europe/Tirane|AM Asia/Yerevan|AT Europe/Vienna|AZ Asia/Baku|BA Europe/Sarajevo|BE Europe/Brussels
@@ -118,3 +129,11 @@ data class Transfer(val minutes: Long, val pricePerPerson: Double)
 fun transferEstimate(km: Double): Transfer =
     if (km < 3) Transfer(10, 0.0) // the bus stops at the airport itself
     else Transfer((15 + 1.8 * km).roundToLong(), ((1.5 + 0.17 * km) * 10).roundToInt() / 10.0)
+
+/**
+ * Roughly what a taxi to or from an airport [km] away costs, for up to [TAXI_SEATS] people. Fitted to the fares
+ * for Vienna, Valletta, Zagreb, Rome and Milan in 2026. It's too much for cheaper cities, such as Budapest.
+ */
+fun taxiEstimate(km: Double): Double = (3 + 2.4 * km).roundToInt().toDouble()
+
+const val TAXI_SEATS = 4

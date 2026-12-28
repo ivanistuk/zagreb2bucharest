@@ -10,6 +10,9 @@ import java.time.ZonedDateTime
 const val NIGHT_FROM = 1
 const val NIGHT_TO = 5
 
+/** The carrier of a transfer by taxi. */
+const val TAXI = "Taxi"
+
 enum class Mode { BUS, TRAIN, FLIGHT, TRANSFER }
 
 /** One vehicle within a leg, so a change on the way can be shown. */
@@ -52,6 +55,12 @@ data class Leg(
     val awake: Duration
         get() = segments.filter { it.sleeper }.fold(duration) { rest, s -> rest - Duration.between(s.depart, s.arrive) }
 
+    /** A bus or a train, not the way to an airport. */
+    val isRide: Boolean get() = mode == Mode.BUS || mode == Mode.TRAIN
+
+    /** Getting to or from an airport when nothing cheaper runs. */
+    val byTaxi: Boolean get() = mode == Mode.TRANSFER && carrier == TAXI
+
     /** Whether any of it, changes included, falls between 1:00 and 5:00 local time. */
     val atNight: Boolean
         get() {
@@ -65,24 +74,25 @@ data class Leg(
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
 }
 
-data class Trip(
-    val legs: List<Leg>,
-    val adults: Int,
-    val via: String = "",
-    val nights: Int = 0,
-    val layover: Duration = Duration.ZERO,
-) {
+/** The time in a [city] on the way, between a ride and the flight. */
+data class Stay(val city: String, val nights: Int, val time: Duration)
+
+/** [stays] has one for each end of the flight that a bus or train connects. */
+data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = emptyList()) {
     val depart: ZonedDateTime get() = legs.first().depart
     val arrive: ZonedDateTime get() = legs.last().arrive
     val elapsed: Duration get() = Duration.between(depart, arrive)
 
+    val via: String get() = stays.joinToString(" and ") { it.city }
+    val nights: Int get() = stays.sumOf { it.nights }
+
     /** A stay of one or more nights is a visit, not travel, so it's left out. */
-    val travelTime: Duration get() = if (nights > 0) elapsed - layover else elapsed
+    val travelTime: Duration get() = stays.filter { it.nights > 0 }.fold(elapsed) { rest, stay -> rest - stay.time }
 
     val byTrain: Boolean get() = legs.any { it.mode == Mode.TRAIN }
 
-    /** Whether the price holds a guess that matters. Transfers are too small to count. */
-    val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN && it.tariff == null }
+    /** Whether the price holds a guess that matters. A bus or train to an airport is too cheap to count. */
+    val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN && it.tariff == null || it.byTaxi }
 
     fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) }
 }

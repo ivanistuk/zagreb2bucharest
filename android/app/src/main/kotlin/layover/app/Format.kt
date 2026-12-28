@@ -73,8 +73,10 @@ fun Trip.summary(): String = legs.filter { it.mode != Mode.TRANSFER }
 /** Where the trip pauses: the layover city, or where the flight changes. */
 fun Trip.route(): String {
     val changes = legs.filter { it.mode == Mode.FLIGHT }.flatMap { leg -> leg.segments.zipWithNext { a, _ -> airportName(a.to, a.toCity) } }
-    val places = listOf(via).filter { it.isNotEmpty() } + changes
-    return if (places.isEmpty()) "direct" else "via " + places.distinct().joinToString(" and ")
+    val places = listOfNotNull(stays.firstOrNull()?.city.takeIf { legs.first().isRide }) + changes + listOfNotNull(stays.lastOrNull()?.city.takeIf { legs.last().isRide })
+    return if (places.isEmpty()) "direct" else "via " + places.distinct().let { all ->
+        if (all.size == 1) all[0] else all.dropLast(1).joinToString(", ") + " and " + all.last()
+    }
 }
 
 /** Airlines name a city, but for these the airport matters: Bergamo is 50 km from Milan. */
@@ -93,20 +95,37 @@ fun Leg.transferText(): String {
     val leaving = to in Airports.all
     val airport = "${if (leaving) to else from} airport"
     val time = "about ${duration.short()}"
+    val price = "about ${euros(fare)}" + if (byTaxi) " by taxi, as buses may not run at this hour" else ""
     return when {
         fare == 0.0 -> "Walk between the stop and the terminal at $airport, $time"
-        leaving -> "$from to $airport, $time, about ${euros(fare)}"
-        else -> "$airport to $to, $time, about ${euros(fare)}"
+        leaving -> "$from to $airport, $time, $price"
+        else -> "$airport to $to, $time, $price"
     }
+}
+
+/** "Includes about €18 for a taxi at night", or null when there's none. */
+fun Trip.taxiText(): String? = legs.filter { it.byTaxi }.takeIf { it.isNotEmpty() }?.let { "Includes about ${euros(it.sumOf(Leg::fare))} for a taxi at night" }
+
+/** "1 night in Budapest and 2 nights in Lisbon" */
+fun Trip.nightsText(): String = stays.filter { it.nights > 0 }.joinToString(" and ") { "${nights(it.nights)} in ${it.city}" }
+
+/** Why a missed connection costs you, or null when there's only one ticket. */
+fun Trip.ticketsText(): String? {
+    val rides = legs.filter { it.isRide }
+    if (rides.isEmpty() || rides.size == legs.count { it.mode != Mode.TRANSFER }) return null
+    val names = rides.map { if (it.mode == Mode.TRAIN) "train" else "bus" }
+    val all = if (names.size == 1) "The ${names[0]} and the flight" else "The first ${names[0]}, the flight and the last ${names[1]}"
+    return "$all are separate tickets. If you miss one because the one before is late, you pay for a new one yourself."
 }
 
 /** What the time before leg [i] is for, or null when there's hardly any. */
 fun Trip.pauseBefore(i: Int): String? {
-    val pauses = legs.zipWithNext { a, b -> Duration.between(a.arrive, b.depart) }
-    val pause = pauses[i - 1]
+    val pause = Duration.between(legs[i - 1].arrive, legs[i].depart)
+    // Before a flight, a night on the way comes right after the ride there. After it, it comes before the ride on.
+    val stay = if (legs[i].isRide) stays.lastOrNull() else stays.firstOrNull().takeIf { legs[i - 1].isRide }
     return when {
         pause.toMinutes() < 5 -> null
-        nights > 0 && pause == pauses.max() -> "${pause.short()} in $via"
+        stay != null && stay.nights > 0 -> "${pause.short()} in ${stay.city}"
         legs[i].mode == Mode.FLIGHT -> "${pause.short()} until the flight"
         legs[i].mode == Mode.BUS -> "${pause.short()} until the bus"
         legs[i].mode == Mode.TRAIN -> "${pause.short()} until the train"

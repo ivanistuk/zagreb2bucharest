@@ -2,6 +2,7 @@ package layover
 
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
@@ -9,7 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-enum class Step { CITIES, FLIGHTS, BUSES }
+enum class Step { CITIES, FLIGHTS, BUSES, LONGER }
 
 data class Result(val trips: List<Trip>, val notes: List<String>)
 
@@ -25,9 +26,10 @@ data class Hub(val airport: Airport, val stops: List<Stop>, val byTrain: Boolean
     val overnight: Boolean get() = stops.all { it.city.overnight }
 }
 
-/** A flight, and the layover city that a bus or train would have to connect it to. */
+/** A flight, and the layover cities that a bus or train would have to connect it to, before it, after it or both. */
 data class Candidate(val flight: Leg, val rideFirst: Hub? = null, val rideLast: Hub? = null) {
-    val hub: Hub? get() = rideFirst ?: rideLast
+    val hubs: List<Hub> get() = listOfNotNull(rideFirst, rideLast)
+    val byTrain: Boolean get() = hubs.any { it.byTrain }
     val group: String get() = "${rideFirst?.airport?.iata}>${rideLast?.airport?.iata}"
 }
 
@@ -35,7 +37,8 @@ data class Candidate(val flight: Leg, val rideFirst: Hub? = null, val rideLast: 
  * Finds one-way trips: straight there, or a bus or train combined with a flight.
  *
  * Flights through every layover city are compared first. Buses and trains are
- * looked up only for the best-looking ones, at the same time.
+ * looked up only for the best-looking ones, at the same time. If that finds little,
+ * it tries longer ways: rides at both ends, and flights with a change from other cities.
  */
 class Planner(
     private val ground: GroundSource,
@@ -66,6 +69,16 @@ class Planner(
         val viaHubs = shortlist(candidates, q).map { async { assemble(it, q, rides) } }
         val direct = nearHome.await().near().any { it.id == q.destination.id } && q.minNights == 0
         val byBus = if (direct) q.days.map { day -> async { rides.straight(day, byTrain = false) } } else emptyList()
+        val firstRound = async { tidy((viaHubs + byBus).awaitAll().flatten(), q) }
+        val longer = async {
+            val nonStop = candidates.any { it.flight.changes == 0 }
+            if (firstRound.await().size >= FEW_TRIPS && nonStop) return@async emptyList()
+            onStep(Step.LONGER)
+            // Without any buses, trains have to do.
+            val from = first.ifEmpty { hubs(railHome.await(), home + away, byTrain = true) }
+            val to = last.ifEmpty { hubs(railAway.await(), home + away, byTrain = true) }
+            longerWays(q, home, away, from, to, notes)
+        }
         val byTrain = async {
             if (!withTrains) return@async emptyList()
             // Trains run alike on most days and cost about the same, so a few days are enough.
@@ -73,10 +86,13 @@ class Planner(
             val straight = if (direct) q.days.take(3).flatMap { rides.straight(it, byTrain = true) } else emptyList()
             val railFirst = hubs(railHome.await(), home + away, byTrain = true)
             val railLast = hubs(railAway.await(), home + away, byTrain = true)
-            straight + railCandidates(q, home, away, railFirst, railLast, first + last, candidates, notes)
-                .let { shortlist(it, q) }.flatMap { assemble(it, q, rides) } // best first, as only so many are looked up
+            // Best first and one after the other, as only so many are looked up.
+            suspend fun trips(candidates: List<Candidate>) = shortlist(candidates, q).flatMap { assemble(it, q, rides) }
+            straight + trips(railCandidates(q, home, away, railFirst, railLast, first + last, candidates, notes)) +
+                trips(longer.await().filter { it.byTrain } + onRails(longer.await(), railFirst, railLast))
         }
-        val trips = tidy((viaHubs + byBus).awaitAll().flatten(), q)
+        val viaLonger = shortlist(longer.await().filter { !it.byTrain }, q).map { async { assemble(it, q, rides) } }
+        val trips = tidy(firstRound.await() + viaLonger.awaitAll().flatten(), q)
         if (withTrains && !byTrain.isCompleted) onPartial(Result(trips, notes.list()))
         val all = tidy(trips + byTrain.await(), q)
 
@@ -84,7 +100,7 @@ class Planner(
         if (all.isEmpty() && notes.offline) throw OfflineException()
         if (all.isEmpty() && q.avoidNight) {
             notes += "Nothing fits without travelling at night. Try allowing it, a longer ride or a night on the way."
-        } else if (all.isEmpty() && candidates.isNotEmpty()) {
+        } else if (all.isEmpty() && (candidates + longer.await()).isNotEmpty()) {
             notes += "There are flights, but no bus or train fits them. Try a longer ride or a night on the way."
         }
         Result(all, notes.list())
@@ -106,7 +122,7 @@ class Planner(
             for (a in home) for (h in last) add(Triple(a, h.airport, null to h))
         }.map { (a, b, hubs) ->
             async {
-                notes.orEmpty("Ryanair's own fares are incomplete") { fares.cheapestPerDay(a, b, q) }
+                notes.orEmpty(NO_RYANAIR) { fares.cheapestPerDay(a, b, q) }
                     .map { Candidate(it, hubs.first, hubs.second) }
             }
         }
@@ -128,10 +144,6 @@ class Planner(
     ): List<Candidate> {
         val firsts = first.associateBy { it.airport.iata }
         val lasts = last.associateBy { it.airport.iata }
-        val old = known.filter { it.hub != null }.mapNotNull { c ->
-            if (c.rideFirst != null) firsts[c.flight.from]?.let { Candidate(c.flight, rideFirst = it) }
-            else lasts[c.flight.to]?.let { Candidate(c.flight, rideLast = it) }
-        }
         val covered = busHubs.map { it.airport }
         val (farFirst, nearFirst) = first.filter { it.airport !in covered }.partition { it.overnight }
         val (farLast, nearLast) = last.filter { it.airport !in covered }.partition { it.overnight }
@@ -140,43 +152,77 @@ class Planner(
             .mapNotNull { leg -> firsts[leg.from]?.let { Candidate(leg, rideFirst = it) } } +
             notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, farLast.map { it.airport }, q) }
                 .mapNotNull { leg -> lasts[leg.to]?.let { Candidate(leg, rideLast = it) } }
-        return old + far + candidates(q, home, away, nearFirst, nearLast, notes, straight = false)
+        return onRails(known, first, last) + far + candidates(q, home, away, nearFirst, nearLast, notes, straight = false)
+    }
+
+    /** The same flights, with a train instead of the bus at one end or at both. */
+    private fun onRails(known: List<Candidate>, first: List<Hub>, last: List<Hub>): List<Candidate> {
+        fun options(hub: Hub?, trains: List<Hub>) = listOfNotNull(hub, trains.find { it.airport == hub?.airport }).distinct().ifEmpty { listOf(null) }
+        return known.flatMap { c ->
+            options(c.rideFirst, first).flatMap { a -> options(c.rideLast, last).map { b -> c.copy(rideFirst = a, rideLast = b) } }
+                .filter { it != c && it.byTrain }
+        }
+    }
+
+    /** Flights with a change from or to another city, and direct ones with a ride at both ends. */
+    private suspend fun longerWays(
+        q: Query, home: List<Airport>, away: List<Airport>, first: List<Hub>, last: List<Hub>, notes: Notes,
+    ): List<Candidate> = coroutineScope {
+        // A city that both ends reach needs no flight in between.
+        val shared = first.map { it.airport }.intersect(last.map { it.airport }.toSet())
+        val firsts = first.filter { it.airport !in shared }.associateBy { it.airport.iata }
+        val lasts = last.filter { it.airport !in shared }.associateBy { it.airport.iata }
+        val from = firsts.values.map { it.airport }
+        val to = lasts.values.map { it.airport }
+        val ryanair = from.flatMap { a -> to.map { b -> async { notes.orEmpty(NO_RYANAIR) { fares.cheapestPerDay(a, b, q) } } } }
+        val found = notes.orEmpty(NO_FLIGHTS) { flights.cheapest(from.take(MOST_HUBS), away, q, changes = 1) } +
+            notes.orEmpty(NO_FLIGHTS) { flights.cheapest(home, to.take(MOST_HUBS), q, changes = 1) } +
+            notes.orEmpty(NO_FLIGHTS) { flights.cheapest(from.take(MOST_HUBS), to.take(MOST_HUBS), q) }
+        // Kiwi may answer with an airport that nobody asked for, and with direct flights that are known already.
+        (found + ryanair.awaitAll().flatten())
+            .filter { leg -> (leg.from in firsts || home.any { it.iata == leg.from }) && (leg.to in lasts || away.any { it.iata == leg.to }) }
+            .map { Candidate(it, firsts[it.from], lasts[it.to]) }.filter { it.hubs.size == 2 || it.flight.changes > 0 }
     }
 
     private suspend fun assemble(c: Candidate, q: Query, rides: Rides): List<Trip> {
         val flight = c.flight
         val a = Airports[flight.from] ?: return emptyList()
         val b = Airports[flight.to] ?: return emptyList()
-        val before = if (c.rideFirst == null) listOf(toAirport(q.origin, a, flight, q)) else emptyList()
-        val after = if (c.rideLast == null) listOf(fromAirport(q.destination, b, flight, q)) else emptyList()
-        // One extra day on either side catches night buses and sleepers.
-        val gaps = q.minNights.toLong()..q.maxNights + 1L
+        val both = c.hubs.size == 2
+        // Any start goes with any end, so with rides at both, only the best of each are worth joining.
+        fun List<Trip>.best() = if (!both) this
+        else filter { allowed(it, q, part = true) }.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub = false) }
 
-        c.rideFirst?.let { hub ->
-            return hub.stops.flatMap { stop ->
-                gaps.map { flight.depart.toLocalDate().minusDays(it) }.filter { it in q.start..q.end && couldConnect(it, stop, c, q) }
-                    .flatMap { day -> rides.trips(q.origin, stop.city, day, hub.byTrain) { ride ->
-                        val move = transfer(stop.city.name, a.iata, ride.arrive, stop.km, q)
-                        val ready = move.arrive.plusMinutes(q.delayMinutes + q.airportMinutes)
-                        // When staying the night, head for the airport on the day of the flight.
-                        val leave = if (nightsBetween(ride.arrive, flight.depart) == 0) move
-                        else transfer(stop.city.name, a.iata, flight.depart.minusMinutes(q.airportMinutes + move.duration.toMinutes()), stop.km, q)
-                        if (ready > flight.depart) null
-                        else trip(listOf(ride, leave, flight) + after, q, ride.arrive, flight.depart, hub.name)
-                    } }
-            }
-        }
-        c.rideLast?.let { hub ->
-            return hub.stops.flatMap { stop ->
-                gaps.map { flight.arrive.toLocalDate().plusDays(it) }.filter { it in q.start..q.end && couldConnect(it, stop, c, q) }
-                    .flatMap { day -> rides.trips(stop.city, q.destination, day, hub.byTrain) { ride ->
-                        val move = transfer(b.iata, stop.city.name, flight.arrive.plusMinutes(EXIT_MINUTES), stop.km, q)
-                        if (move.arrive.plusMinutes(q.delayMinutes) > ride.depart) null
-                        else trip(before + listOf(flight, move, ride), q, flight.arrive, ride.depart, hub.name)
-                    } }
-            }
-        }
-        return listOf(Trip(before + flight + after, q.adults))
+        val starts = (c.rideFirst?.let { starts(flight, a, it, both, q, rides) }
+            ?: listOf(Trip(listOf(toAirport(q.origin, a, flight, q), flight), q.adults))).best()
+        if (starts.isEmpty()) return emptyList()
+        val ends = (c.rideLast?.let { ends(flight, b, it, both, q, rides) }
+            ?: listOf(Trip(listOf(flight, fromAirport(q.destination, b, flight, q)), q.adults))).best()
+        return starts.flatMap { s -> ends.map { e -> Trip(s.legs + e.legs.drop(1), q.adults, s.stays + e.stays) } }
+    }
+
+    /** A ride to the [hub], then the flight. */
+    private suspend fun starts(flight: Leg, airport: Airport, hub: Hub, both: Boolean, q: Query, rides: Rides): List<Trip> = hub.stops.flatMap { stop ->
+        gaps(q, both).map { flight.depart.toLocalDate().minusDays(it) }.filter { it in q.start..q.end && couldLeave(it, stop, hub, flight, both, q) }
+            .flatMap { day -> rides.trips(q.origin, stop.city, day, hub.byTrain, both) { ride ->
+                val move = transfer(stop.city.name, airport.iata, ride.arrive, stop.km, q)
+                val ready = move.arrive.plusMinutes(q.delayMinutes + q.airportMinutes)
+                // When staying the night, head for the airport on the day of the flight.
+                val leave = if (nightsBetween(ride.arrive, flight.depart) == 0) move
+                else transfer(stop.city.name, airport.iata, flight.depart.minusMinutes(q.airportMinutes + move.duration.toMinutes()), stop.km, q)
+                if (ready > flight.depart) null
+                else Trip(listOf(ride, leave, flight), q.adults, listOf(stay(hub, ride.arrive, flight.depart)))
+            } }
+    }
+
+    /** The flight, then a ride from the [hub]. */
+    private suspend fun ends(flight: Leg, airport: Airport, hub: Hub, both: Boolean, q: Query, rides: Rides): List<Trip> = hub.stops.flatMap { stop ->
+        gaps(q, both).map { flight.arrive.toLocalDate().plusDays(it) }.filter { it in q.start..q.end && couldFollow(it, stop, hub, flight, both, q) }
+            .flatMap { day -> rides.trips(stop.city, q.destination, day, hub.byTrain, both) { ride ->
+                val move = transfer(airport.iata, stop.city.name, flight.arrive.plusMinutes(EXIT_MINUTES), stop.km, q)
+                if (move.arrive.plusMinutes(q.delayMinutes) > ride.depart) null
+                else Trip(listOf(flight, move, ride), q.adults, listOf(stay(hub, flight.arrive, ride.depart)))
+            } }
     }
 
     /** The big cities near airports that a train connects to [city], and the destination if it's one of them. */
@@ -193,16 +239,16 @@ class Planner(
         private val byTrain = mutableMapOf<List<Any>, List<Leg>>()
         private val timetables = mutableMapOf<List<Any>, Pair<LocalDate, List<Leg>>>()
 
-        /** The trips that [make] builds from the rides of a day. */
-        suspend fun trips(from: City, to: City, day: LocalDate, byTrain: Boolean, make: (Leg) -> Trip?): List<Trip> =
-            if (byTrain && !promising(from, to, day, make)) emptyList() else get(from, to, day, byTrain).mapNotNull(make)
+        /** The trips, or [part]s of one, that [make] builds from the rides of a day. */
+        suspend fun trips(from: City, to: City, day: LocalDate, byTrain: Boolean, part: Boolean, make: (Leg) -> Trip?): List<Trip> =
+            if (byTrain && !promising(from, to, day, part, make)) emptyList() else get(from, to, day, byTrain).mapNotNull(make)
 
         /** Trains run alike on most days, so one workday and one weekend day show which others are worth a search. */
-        private fun promising(from: City, to: City, day: LocalDate, make: (Leg) -> Trip?): Boolean {
+        private fun promising(from: City, to: City, day: LocalDate, part: Boolean, make: (Leg) -> Trip?): Boolean {
             val (known, rides) = timetables[timetable(from, to, day)] ?: return true
             val later = ChronoUnit.DAYS.between(known, day)
             return rides.filter(::fits).any { ride ->
-                make(ride.copy(depart = ride.depart.plusDays(later), arrive = ride.arrive.plusDays(later)))?.let { allowed(it, q) } == true
+                make(ride.copy(depart = ride.depart.plusDays(later), arrive = ride.arrive.plusDays(later)))?.let { allowed(it, q, part) } == true
             }
         }
 
@@ -256,9 +302,13 @@ class Planner(
         private const val HOME_AIRPORT_KM = 45.0 // airports this close belong to the city itself
         private const val HUB_AIRPORT_KM = 65.0 // how far a layover city's airport may be from its bus stop
         private const val MOST_TRAIN_SEARCHES = 10
+        private const val FEW_TRIPS = 10 // with fewer, it's worth trying longer ways
+        private const val MOST_HUBS = 25 // as many airports as fit in one search
         private const val NO_FLIGHTS = "Some flights are missing"
+        private const val NO_RYANAIR = "Ryanair's own fares are incomplete"
         private const val NO_BUSES = "Buses are missing"
         private const val EXIT_MINUTES = 30L // from landing to leaving the airport
+        private val FIRST_BUS: LocalTime = LocalTime.of(4, 30) // from midnight until then, most airports have no bus or train
         private const val LISTED_UNTIL = 3 // FlixBus lists a day's buses until at least this hour of the next morning
         private const val MINUTES_PER_DAY = 24 * 60L
 
@@ -275,13 +325,15 @@ class Planner(
                 }
                 .sortedWith(compareBy({ !it.airport.large }, { it.rideMinutes }))
 
+        /** How many days before or after the flight a ride may be. One extra day catches night buses and sleepers. With rides at both ends, one alone needn't have all the nights. */
+        private fun gaps(q: Query, both: Boolean) = (if (both) 0L else q.minNights.toLong())..q.maxNights + 1L
+
         /** The best flights by rough price and time, at most a third of them through any one layover city. */
         internal fun shortlist(candidates: List<Candidate>, q: Query): List<Candidate> {
             fun rough(c: Candidate): Double {
-                val hours = c.flight.duration.toMinutes() / 60.0 + 4
-                val hub = c.hub ?: return c.flight.fare + q.valuePerHour * hours
-                val ride = hub.rideMinutes + transferEstimate(hub.stops.minOf { it.km }).minutes
-                return c.flight.fare + hub.priceHint * q.adults + q.valuePerHour * (ride / 60.0 + hours)
+                val transfers = airportTransfers(c, q)
+                val minutes = c.flight.duration.toMinutes() + c.hubs.sumOf { it.rideMinutes } + transfers.toList().sumOf { it.duration.toMinutes() }
+                return c.flight.fare + c.hubs.sumOf { it.priceHint } * q.adults + transfers.toList().sumOf { it.fare } + q.valuePerHour * minutes / 60.0
             }
             val perGroup = mutableMapOf<String, Int>()
             // Two sources can offer the same flight: the cheaper one is enough.
@@ -298,47 +350,54 @@ class Planner(
          * and the flight, with getting to and from its airports, must leave the night free if asked for.
          */
         private fun possible(c: Candidate, q: Query): Boolean {
-            fun km(hub: Hub?, city: City, iata: String) = hub?.stops?.minOf { it.km }
-                ?: Airports[iata]?.let { distanceKm(city.lat, city.lon, it.lat, it.lon) } ?: 0.0
-            val there = km(c.rideFirst, q.origin, c.flight.from)
-            val back = km(c.rideLast, q.destination, c.flight.to)
-            val leave = c.flight.depart.minusMinutes(q.airportMinutes + transferEstimate(there).minutes)
-            val out = transfer("", "", c.flight.arrive.plusMinutes(EXIT_MINUTES), back, q)
-            if (q.avoidNight && listOf(transfer("", "", leave, there, q), c.flight, out).any { it.atNight }) return false
+            val (leave, out) = airportTransfers(c, q)
+            if (q.avoidNight && listOf(leave, c.flight, out).any { it.atNight }) return false
             // Times to a station include the wait for a train, so they don't tell how quick a ride can be.
             fun ride(hub: Hub) = q.delayMinutes + if (hub.byTrain) 0 else hub.rideMinutes
             return inDates(
-                c.rideFirst?.let { leave.minusMinutes(ride(it)) } ?: leave,
+                c.rideFirst?.let { leave.depart.minusMinutes(ride(it)) } ?: leave.depart,
                 c.rideLast?.let { out.arrive.plusMinutes(ride(it)) } ?: out.arrive, q,
             )
         }
 
-        /** Whether any ride listed for [day] could connect to the flight and suit the nights and dates, so that it's worth a search. */
-        private fun couldConnect(day: LocalDate, stop: Hub.Stop, c: Candidate, q: Query): Boolean {
-            val flight = c.flight
-            val train = c.hub?.byTrain == true
-            val from = if (c.rideFirst != null) q.origin else stop.city
-            // A day's list of buses goes on into the next morning, so the earliest ones needn't be looked up twice.
-            val first = day.atTime(if (train || day == q.start) 0 else LISTED_UNTIL, 0).atZone(from.zone)
-            val last = day.plusDays(1).atTime(if (train) 0 else LISTED_UNTIL, 0).atZone(from.zone)
-            val quickest = first.plusMinutes(if (train) 0 else stop.city.rideMinutes.toLong())
-            val slowest = last.plusMinutes(if (train) MINUTES_PER_DAY else (q.maxRideHours * 60).toLong())
-            val change = q.delayMinutes + transferEstimate(stop.km).minutes
-            return if (c.rideFirst != null) {
-                val arrive = quickest.withZoneSameInstant(flight.depart.zone)
-                arrive.plusMinutes(change + q.airportMinutes) <= flight.depart && nightsBetween(arrive, flight.depart) >= q.minNights &&
-                    nightsBetween(slowest.withZoneSameInstant(flight.depart.zone), flight.depart) <= q.maxNights &&
-                    inDates(day.atTime(23, 59).atZone(from.zone), flight.arrive, q)
-            } else {
-                flight.arrive.plusMinutes(EXIT_MINUTES + change) <= last && nightsBetween(flight.arrive, last) >= q.minNights &&
-                    nightsBetween(flight.arrive, first) <= q.maxNights &&
-                    inDates(flight.depart, quickest.withZoneSameInstant(q.destination.zone), q)
-            }
+        /** Getting to the flight's first airport just in time, and away from its last one, with the nearest stop of a layover city. */
+        private fun airportTransfers(c: Candidate, q: Query): Pair<Leg, Leg> {
+            fun km(hub: Hub?, city: City, iata: String) = hub?.stops?.minOf { it.km }
+                ?: Airports[iata]?.let { distanceKm(city.lat, city.lon, it.lat, it.lon) } ?: 0.0
+            return beforeFlight("", c.flight, km(c.rideFirst, q.origin, c.flight.from), q) to
+                afterFlight("", c.flight, km(c.rideLast, q.destination, c.flight.to), q)
         }
 
-        internal fun allowed(trip: Trip, q: Query): Boolean {
+        /** When the rides listed for [day] leave: a day's list of buses goes on into the next morning, so the earliest ones needn't be looked up twice. */
+        private fun departures(day: LocalDate, from: City, hub: Hub, q: Query): Pair<ZonedDateTime, ZonedDateTime> =
+            day.atTime(if (hub.byTrain || day == q.start) 0 else LISTED_UNTIL, 0).atZone(from.zone) to
+                day.plusDays(1).atTime(if (hub.byTrain) 0 else LISTED_UNTIL, 0).atZone(from.zone)
+
+        private fun quickest(stop: Hub.Stop, hub: Hub) = if (hub.byTrain) 0 else stop.city.rideMinutes.toLong()
+
+        /** Whether any ride listed for [day] could reach the flight and suit the nights and dates, so that it's worth a search. */
+        private fun couldLeave(day: LocalDate, stop: Hub.Stop, hub: Hub, flight: Leg, both: Boolean, q: Query): Boolean {
+            val (first, last) = departures(day, q.origin, hub, q)
+            val zone = flight.depart.zone
+            val arrive = first.plusMinutes(quickest(stop, hub)).withZoneSameInstant(zone)
+            val slowest = last.plusMinutes(if (hub.byTrain) MINUTES_PER_DAY else (q.maxRideHours * 60).toLong()).withZoneSameInstant(zone)
+            return arrive.plusMinutes(q.delayMinutes + transferEstimate(stop.km).minutes + q.airportMinutes) <= flight.depart &&
+                (both || nightsBetween(arrive, flight.depart) >= q.minNights) && nightsBetween(slowest, flight.depart) <= q.maxNights &&
+                inDates(day.atTime(23, 59).atZone(q.origin.zone), flight.arrive, q)
+        }
+
+        /** The same for a ride after the flight. */
+        private fun couldFollow(day: LocalDate, stop: Hub.Stop, hub: Hub, flight: Leg, both: Boolean, q: Query): Boolean {
+            val (first, last) = departures(day, stop.city, hub, q)
+            return flight.arrive.plusMinutes(EXIT_MINUTES + q.delayMinutes + transferEstimate(stop.km).minutes) <= last &&
+                (both || nightsBetween(flight.arrive, last) >= q.minNights) && nightsBetween(flight.arrive, first) <= q.maxNights &&
+                inDates(flight.depart, first.plusMinutes(quickest(stop, hub)).withZoneSameInstant(q.destination.zone), q)
+        }
+
+        /** With only [part] of a trip, the rest may still add nights. */
+        internal fun allowed(trip: Trip, q: Query, part: Boolean = false): Boolean {
             if (q.avoidNight && trip.legs.any { it.atNight }) return false
-            if (trip.via.isNotEmpty() && trip.nights !in q.minNights..q.maxNights) return false
+            if (trip.stays.isNotEmpty() && trip.nights !in (if (part) 0 else q.minNights)..q.maxNights) return false
             return inDates(trip.depart, trip.arrive, q)
         }
 
@@ -353,23 +412,27 @@ class Planner(
             return true
         }
 
-        private fun trip(legs: List<Leg>, q: Query, arrived: ZonedDateTime, leaves: ZonedDateTime, via: String) =
-            Trip(legs, q.adults, via, nightsBetween(arrived, leaves), Duration.between(arrived, leaves))
+        private fun stay(hub: Hub, arrived: ZonedDateTime, leaves: ZonedDateTime) =
+            Stay(hub.name, nightsBetween(arrived, leaves), Duration.between(arrived, leaves))
 
+        /** Between a city and its airport by bus or train or, when none runs at night, by taxi. */
         private fun transfer(from: String, to: String, start: ZonedDateTime, km: Double, q: Query): Leg {
             val (minutes, price) = transferEstimate(km)
-            return Leg(Mode.TRANSFER, from, to, start, start.plusMinutes(minutes), price * q.adults)
+            val leg = Leg(Mode.TRANSFER, from, to, start, start.plusMinutes(minutes), price * q.adults)
+            if (price == 0.0 || start.toLocalTime() >= FIRST_BUS || listOf(from, to).any { Airports[it]?.nightBus == true }) return leg
+            return leg.copy(fare = taxiEstimate(km) * ((q.adults + TAXI_SEATS - 1) / TAXI_SEATS), carrier = TAXI)
         }
 
-        private fun toAirport(city: City, airport: Airport, flight: Leg, q: Query): Leg {
-            val km = distanceKm(city.lat, city.lon, airport.lat, airport.lon)
-            val start = flight.depart.minusMinutes(q.airportMinutes + transferEstimate(km).minutes)
-            return transfer(city.name, airport.iata, start, km, q)
-        }
+        private fun beforeFlight(city: String, flight: Leg, km: Double, q: Query): Leg =
+            transfer(city, flight.from, flight.depart.minusMinutes(q.airportMinutes + transferEstimate(km).minutes), km, q)
 
-        private fun fromAirport(city: City, airport: Airport, flight: Leg, q: Query): Leg {
-            val km = distanceKm(city.lat, city.lon, airport.lat, airport.lon)
-            return transfer(airport.iata, city.name, flight.arrive.plusMinutes(EXIT_MINUTES), km, q)
-        }
+        private fun afterFlight(city: String, flight: Leg, km: Double, q: Query): Leg =
+            transfer(flight.to, city, flight.arrive.plusMinutes(EXIT_MINUTES), km, q)
+
+        private fun toAirport(city: City, airport: Airport, flight: Leg, q: Query): Leg =
+            beforeFlight(city.name, flight, distanceKm(city.lat, city.lon, airport.lat, airport.lon), q)
+
+        private fun fromAirport(city: City, airport: Airport, flight: Leg, q: Query): Leg =
+            afterFlight(city.name, flight, distanceKm(city.lat, city.lon, airport.lat, airport.lon), q)
     }
 }

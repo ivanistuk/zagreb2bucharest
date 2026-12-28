@@ -29,7 +29,7 @@ private fun bus(day: LocalDate, start: String, end: String, price: Double = 17.0
 private fun flight(day: LocalDate, start: String, end: String, price: Double = 30.0, carrier: String = "Wizz Air") =
     Leg(Mode.FLIGHT, "BUD", "BBU", at(day, start), at(day, end), price, carrier, "W63292")
 private fun trip(price: Double, hours: Long, start: ZonedDateTime = at(FRIDAY, "08:00"), nights: Int = 0) =
-    Trip(listOf(Leg(Mode.BUS, "a", "b", start, start.plusHours(hours), price)), 1, nights = nights)
+    Trip(listOf(Leg(Mode.BUS, "a", "b", start, start.plusHours(hours), price)), 1, if (nights > 0) listOf(Stay("c", nights, Duration.ZERO)) else emptyList())
 private fun query(change: Query.() -> Query = { this }) = Query(ZAGREB, BUCHAREST, MONDAY, MONDAY.plusDays(6)).change()
 
 private class FakeGround(val rides: List<Leg>, val error: SourceException? = null) : GroundSource {
@@ -43,10 +43,13 @@ private class FakeGround(val rides: List<Leg>, val error: SourceException? = nul
 private class FakeFlights(val legs: List<Leg>, val error: SourceException? = null) : FlightSource {
     override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean): List<Leg> {
         if (error != null) throw error
-        return legs.filter { leg -> from.any { it.iata == leg.from } && to.any { it.iata == leg.to } }
+        return cheapest(from, to, q)
     }
-    override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query) = direct(from, to, q, true)
-    override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = direct(from, to, q, true)
+    override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int): List<Leg> {
+        if (error != null) throw error
+        return legs.filter { leg -> from.any { it.iata == leg.from } && to.any { it.iata == leg.to } && leg.changes <= changes }
+    }
+    override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = cheapest(from, to, q, 1)
 }
 
 private class FakeFares(val legs: List<Leg> = emptyList()) : FareFinder {
@@ -256,6 +259,95 @@ class PlannerTest {
         val cheaper = flights.map { it.copy(fare = it.fare - 2, number = "") }
         val trips = search(rides, flights, cheaper, q = query { copy(details = 3) }).trips // two places for each layover city
         assertEquals(listOf(10.0, 11.0), trips.map { t -> t.legs.single { it.mode == Mode.FLIGHT }.fare }.sorted())
+    }
+
+    private val lisbon = City("lis", "Lisbon", "PT", 38.722, -9.139, 150, 8.0, 900)
+    private val coimbra = City("coi", "Coimbra", "PT", 40.211, -8.429)
+
+    /** Buses from Zagreb to Budapest and from Lisbon to Coimbra, which has no airport. */
+    private inner class BothEnds(val there: List<Leg>, val onward: List<Leg>) : GroundSource {
+        override suspend fun findCities(text: String) = emptyList<City>()
+        override suspend fun reachable(city: City) = if (city == ZAGREB) listOf(BUDAPEST) else listOf(lisbon)
+        override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) =
+            (if (from == ZAGREB && to == BUDAPEST) there else if (from == lisbon && to == coimbra) onward else emptyList()).filter { it.depart.toLocalDate() == day }
+    }
+
+    @Test
+    fun `a ride at both ends reaches a city without an airport`() = runTest {
+        val next = FRIDAY.plusDays(1)
+        fun onward(day: LocalDate, start: String, end: String, price: Double) = bus(day, start, end, price).copy(from = "Lisbon", to = "Coimbra")
+        val ground = BothEnds(
+            listOf(bus(FRIDAY, "06:00", "10:50"), bus(FRIDAY, "07:30", "12:20"), bus(FRIDAY, "08:00", "12:50", 30.0), bus(FRIDAY.minusDays(1), "07:30", "12:20")),
+            listOf(onward(FRIDAY, "22:50", "23:55", 8.0), onward(next, "09:00", "11:30", 6.0), onward(next, "10:00", "12:30", 6.0)),
+        )
+        val flights = FakeFlights(listOf(flight(FRIDAY, "17:00", "21:00").copy(to = "LIS")))
+        suspend fun find(change: Query.() -> Query, steps: MutableList<Step> = mutableListOf()) =
+            Planner(ground, flights, FakeFares()).search(query { copy(destination = coimbra).change() }, { steps += it }).trips
+
+        val steps = mutableListOf<Step>()
+        val trips = find({ this }, steps)
+        assertTrue(Step.LONGER in steps)
+        // 6:00 costs the same as 7:30 but takes longer.
+        assertEquals(setOf("07:30" to 0, "08:00" to 0), trips.map { "${it.depart.toLocalTime()}" to it.nights }.toSet())
+        assertEquals(listOf(Mode.BUS, Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER, Mode.BUS), trips.first().legs.map { it.mode })
+        assertEquals("Budapest and Lisbon", trips.first().via)
+        // One night in all, here or there, but not both.
+        val one = find({ copy(minNights = 1, maxNights = 1) })
+        assertEquals(setOf(listOf(1, 0), listOf(0, 1)), one.map { t -> t.stays.map { it.nights } }.toSet())
+        assertTrue(one.all { it.travelTime < Duration.ofHours(20) })
+        assertEquals(setOf(0, 1, 2), find({ copy(maxNights = 2) }).map { it.nights }.toSet())
+    }
+
+    @Test
+    fun `where no bus goes, trains serve both ends, one search at a time`() = runTest {
+        val days = (0L..6L).map { MONDAY.plusDays(it) }
+        val trains = object : TrainSource {
+            var running = 0
+            var asked = 0
+            override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query) = listOf(if (arriving) lisbon else BUDAPEST)
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> {
+                assertEquals(1, ++running)
+                asked++
+                delay(1000)
+                running--
+                return listOf(if (to == BUDAPEST) train(day, "07:30", "12:20") else train(day, "22:50", "23:55").copy(from = "Lisbon", to = "Coimbra"))
+            }
+        }
+        val flights = FakeFlights(days.map { flight(it, "17:00", "21:00").copy(to = "LIS") })
+        val trips = Planner(FakeGround(emptyList(), SourceException("FlixBus is busy")), flights, FakeFares(), trains).search(query { copy(destination = coimbra) }).trips
+        assertTrue(trips.isNotEmpty() && trips.all { t -> t.legs.count { it.mode == Mode.TRAIN } == 2 })
+        assertTrue(trains.asked <= 10)
+    }
+
+    @Test
+    fun `without a direct flight, one with a change from another city is worth a look`() = runTest {
+        val rides = listOf(bus(FRIDAY, "07:30", "12:20"))
+        val changing = flight(FRIDAY, "18:00", "22:30").copy(changes = 1)
+        assertEquals("Budapest", search(rides, listOf(changing)).trips.single().via)
+        // Not when there are enough other trips, and never from an airport that wasn't asked for.
+        val enough = (10..19).map { flight(FRIDAY, "$it:00", "23:00", price = it.toDouble()) }
+        val night = listOf(bus(FRIDAY.minusDays(1), "19:00", "23:50"), bus(FRIDAY.minusDays(1), "18:30", "23:20"))
+        assertTrue(search(night, enough + changing, q = query { copy(maxNights = 1) }).trips.none { t -> t.legs.any { it.changes == 1 } })
+        val elsewhere = object : FlightSource {
+            override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean) = emptyList<Leg>()
+            override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int) = listOf(changing.copy(from = "TSF"), changing.copy(to = "SOF"))
+            override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = emptyList<Leg>()
+        }
+        assertTrue(Planner(FakeGround(rides), elsewhere, FakeFares()).search(query()).trips.isEmpty())
+    }
+
+    @Test
+    fun `at night it takes a taxi to an airport without a night bus`() = runTest {
+        suspend fun transfers(start: String, end: String, adults: Int = 1, days: Long = 0) = search(emptyList(), listOf(
+            flight(FRIDAY, start, end).copy(from = "ZAG", to = "OTP").let { it.copy(arrive = it.arrive.plusDays(days)) },
+        ), q = query { copy(adults = adults) }).trips.single()
+        val early = transfers("05:30", "07:00")
+        assertEquals(listOf(true, false), early.legs.filter { it.mode == Mode.TRANSFER }.map { it.byTaxi })
+        assertTrue(early.legs.first().fare in 20.0..35.0 && early.estimated)
+        assertEquals(2 * early.legs.first().fare, transfers("05:30", "07:00", adults = 5).legs.first().fare) // two cars
+        // Bucharest has buses all night.
+        assertTrue(transfers("22:30", "00:30", days = 1).let { trip -> trip.legs.none { it.byTaxi } && !trip.estimated })
+        assertTrue(Airports.nightBuses.all { it in Airports.all })
     }
 
     @Test

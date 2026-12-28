@@ -1,5 +1,6 @@
 package layover.app
 
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -12,6 +13,8 @@ import kotlinx.serialization.json.Json
 import layover.Leg
 import layover.Mode
 import layover.Segment
+import layover.Stay
+import layover.TAXI
 import layover.Tariff
 import layover.Trip
 
@@ -51,10 +54,31 @@ class FormatTest {
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
         val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)
         val home = Leg(Mode.TRANSFER, "BBU", "Bucharest", at(2, 20, 30), at(2, 21), 3.0)
-        val stay = Trip(listOf(bus, move, TO_BANEASA, home), 1, "Budapest", nights = 1)
+        val stay = Trip(listOf(bus, move, TO_BANEASA, home), 1, listOf(Stay("Budapest", 1, Duration.ofHours(27))))
         assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport"), (1..3).map(stay::pauseBefore))
         val soon = move.copy(depart = bus.arrive, arrive = bus.arrive.plusMinutes(45))
-        assertNull(Trip(listOf(bus, soon, TO_BANEASA), 1, "Budapest").pauseBefore(1))
+        assertNull(Trip(listOf(bus, soon, TO_BANEASA), 1, listOf(Stay("Budapest", 0, Duration.ofHours(6)))).pauseBefore(1))
+    }
+
+    @Test
+    fun `a trip with rides at both ends names both cities`() {
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
+        val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)
+        val fly = flight(hop("Ryanair", "BUD", "BGY", at(2, 18), at(2, 19)), hop("Ryanair", "BGY", "LIS", at(2, 21), at(3, 0)))
+        val leave = Leg(Mode.TRANSFER, "LIS", "Lisbon", at(3, 0, 30), at(3, 1), 20.0, TAXI)
+        val onward = Leg(Mode.BUS, "Lisbon", "Coimbra", at(3, 9), at(3, 11, 30), 8.0)
+        val trip = Trip(listOf(bus, move, fly, leave, onward), 1, listOf(Stay("Budapest", 1, Duration.ofHours(30)), Stay("Lisbon", 1, Duration.ofHours(9))))
+        assertEquals("Bus, then Ryanair, then bus, via Budapest, Milan Bergamo and Lisbon", "${trip.summary()}, ${trip.route()}")
+        assertEquals("1 night in Budapest and 1 night in Lisbon", trip.nightsText())
+        assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport", "8 h in Lisbon"), (1..4).map(trip::pauseBefore))
+        assertTrue(trip.ticketsText()!!.startsWith("The first bus, the flight and the last bus are separate tickets."))
+        assertTrue(Trip(listOf(bus, fly), 1).ticketsText()!!.startsWith("The bus and the flight are"))
+        assertEquals(listOf(null, null), listOf(Trip(listOf(bus), 1), Trip(listOf(move, fly), 1)).map { it.ticketsText() })
+        // The taxi is a guess too big to hide.
+        assertEquals("Includes about €20 for a taxi at night", trip.taxiText())
+        assertEquals("about €110", trip.priceText(false))
+        assertEquals("LIS airport to Lisbon, about 30 min, about €20 by taxi, as buses may not run at this hour", leave.transferText())
+        assertNull(Trip(listOf(bus, move, fly), 1).taxiText())
     }
 
     @Test
@@ -63,7 +87,7 @@ class FormatTest {
             Segment("HŽ", "EC 78", "", "", "Zagreb", "Graz Hbf", at(1, 7), at(1, 11), sleeper),
             Segment("ÖBB", "RJ 1", "", "", "Graz Hbf", "Wien Hbf", at(1, 12), at(1, 14)),
         ))
-        val trip = Trip(listOf(train(false), TO_BANEASA), 1, "Vienna")
+        val trip = Trip(listOf(train(false), TO_BANEASA), 1, listOf(Stay("Vienna", 0, Duration.ofHours(4))))
         assertEquals("about €89", trip.priceText(false))
         assertEquals("Train, then Wizz Air, via Vienna", "${trip.summary()}, ${trip.route()}")
         assertEquals("Night train, direct", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })

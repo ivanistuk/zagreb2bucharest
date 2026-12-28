@@ -3,8 +3,8 @@
 Finds cheap one-way trips that combine a bus or train with a flight from another city,
 such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
-There are two versions: an Android app in [android/](android/), and a command-line tool without
-trains, cabin bag prices and the extra cities.
+There are two versions: an Android app in [android/](android/), and a simpler command-line
+tool. Trains, cabin bag prices, taxis at night, the extra cities and the longer ways are only in the app.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -41,6 +41,14 @@ trip search, and assumes that trains run alike on all workdays and on both weeke
 
 **No night travel** leaves out trips that are on the move between 1:00 and 5:00 local time: buses, trains,
 flights and the way to or from an airport. Staying overnight in a city on the way is still fine.
+
+**Longer ways:** if a search finds fewer than 10 trips, or no direct flight, the app also tries rides at both ends of a
+flight, such as Zagreb → Budapest → Lisbon → Coimbra, and flights with a change from or to another city.
+
+**Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
+with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such
+as Budapest, Vienna and Bucharest. They're listed in `android/engine/src/main/kotlin/layover/Geo.kt`, were last checked in
+December 2026 and need updating by hand. Elsewhere there may be a night bus too.
 
 **Cabin bag** adds one for each adult to the flight prices. They come from Kiwi, so Ryanair's own fares, which never
 include a bag, are left out of these searches. Kiwi doesn't say how much of a price is the bag, so the app can't

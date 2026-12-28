@@ -40,8 +40,8 @@ interface FlightSource {
     /** The cheapest direct flights for each airport on the side that [varyOrigins] names. */
     suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean): List<Leg>
 
-    /** Only the few cheapest direct flights from any of the airports to any other, in one search. */
-    suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query): List<Leg>
+    /** Only the few cheapest flights from any of the airports to any other, in one search. */
+    suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int = 0): List<Leg>
 
     /** The cheapest and the quickest flights with at most one change. */
     suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query): List<Leg>
@@ -169,10 +169,10 @@ class Kiwi(private val http: Http) : FlightSource {
         return legs.distinctBy { Triple(it.from, it.number, it.depart) }
     }
 
-    override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query): List<Leg> {
+    override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int): List<Leg> {
         if (q.days.isEmpty() || from.isEmpty() || to.isEmpty()) return emptyList()
         return from.chunked(MOST_AIRPORTS).flatMap { some ->
-            to.chunked(MOST_AIRPORTS).flatMap { search(some, it, q.days.first(), q.days.last(), q, 0, "price") }
+            to.chunked(MOST_AIRPORTS).flatMap { search(some, it, q.days.first(), q.days.last(), q, changes, "price") }
         }
     }
 
