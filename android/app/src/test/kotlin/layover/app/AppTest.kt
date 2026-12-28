@@ -27,7 +27,16 @@ private fun flight(vararg hops: Segment) = Leg(
 private val VIA_BERGAMO = flight(hop("Ryanair", "ZAG", "BGY", at(1, 18, 40), at(1, 19, 55)), hop("Wizz Air Malta", "BGY", "OTP", at(1, 21, 45), at(2, 0)))
 private val TO_BANEASA = flight(hop("Wizz Air", "BUD", "BBU", at(2, 18), at(2, 20)))
 
+/** With ordinary spaces, to compare. */
+private fun String.plain() = replace(NBSP, ' ')
+
 class FormatTest {
+    @Test
+    fun `numbers stay on one line with their units, and times with their days`() {
+        assertEquals(listOf("45_min", "6_h", "7_h_30_min"), listOf(45L, 360L, 450L).map { Duration.ofMinutes(it).short().replace(NBSP, '_') })
+        assertEquals("Tue_2_Feb,_04:45", at(2, 4, 45).dayAndTime().replace(NBSP, '_'))
+    }
+
     @Test
     fun `a change names the airport and warns about separate tickets`() {
         assertEquals("via Milan Bergamo", Trip(listOf(VIA_BERGAMO), 1).route())
@@ -43,7 +52,7 @@ class FormatTest {
 
     @Test
     fun `transfers say which end is the airport`() {
-        fun transfer(from: String, to: String, fare: Double) = Leg(Mode.TRANSFER, from, to, at(1, 8), at(1, 8, 31), fare).transferText()
+        fun transfer(from: String, to: String, fare: Double) = Leg(Mode.TRANSFER, from, to, at(1, 8), at(1, 8, 31), fare).transferText().plain()
         assertEquals("Zagreb to ZAG airport, about 31 min, about €3", transfer("Zagreb", "ZAG", 3.0))
         assertEquals("OTP airport to Bucharest, about 31 min, about €4", transfer("OTP", "Bucharest", 4.0))
         assertEquals("Walk between the stop and the terminal at BUD airport, about 31 min", transfer("Budapest Airport", "BUD", 0.0))
@@ -55,9 +64,15 @@ class FormatTest {
         val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)
         val home = Leg(Mode.TRANSFER, "BBU", "Bucharest", at(2, 20, 30), at(2, 21), 3.0)
         val stay = Trip(listOf(bus, move, TO_BANEASA, home), 1, listOf(Stay("Budapest", 1, Duration.ofHours(27))))
-        assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport"), (1..3).map(stay::pauseBefore))
+        assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport"), (1..3).map { stay.pauseBefore(it)?.plain() })
         val soon = move.copy(depart = bus.arrive, arrive = bus.arrive.plusMinutes(45))
         assertNull(Trip(listOf(bus, soon, TO_BANEASA), 1, listOf(Stay("Budapest", 0, Duration.ofHours(6)))).pauseBefore(1))
+    }
+
+    @Test
+    fun `a bus all the way is only direct without a change`() {
+        val bus = Leg(Mode.BUS, "Zagreb", "Osijek", at(1, 7), at(1, 12), 17.0)
+        assertEquals(listOf("direct", "1 change", "2 changes"), (0..2).map { Trip(listOf(bus.copy(changes = it)), 1).route() })
     }
 
     @Test
@@ -70,14 +85,14 @@ class FormatTest {
         val trip = Trip(listOf(bus, move, fly, leave, onward), 1, listOf(Stay("Budapest", 1, Duration.ofHours(30)), Stay("Lisbon", 1, Duration.ofHours(9))))
         assertEquals("Bus, then Ryanair, then bus, via Budapest, Milan Bergamo and Lisbon", "${trip.summary()}, ${trip.route()}")
         assertEquals("1 night in Budapest and 1 night in Lisbon", trip.nightsText())
-        assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport", "8 h in Lisbon"), (1..4).map(trip::pauseBefore))
+        assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport", "8 h in Lisbon"), (1..4).map { trip.pauseBefore(it)?.plain() })
         assertTrue(trip.ticketsText()!!.startsWith("The first bus, the flight and the last bus are separate tickets."))
         assertTrue(Trip(listOf(bus, fly), 1).ticketsText()!!.startsWith("The bus and the flight are"))
         assertEquals(listOf(null, null), listOf(Trip(listOf(bus), 1), Trip(listOf(move, fly), 1)).map { it.ticketsText() })
         // The taxi is a guess too big to hide.
         assertEquals("Includes about €20 for a taxi at night", trip.taxiText())
         assertEquals("about €110", trip.priceText(false))
-        assertEquals("LIS airport to Lisbon, about 30 min, about €20 by taxi, as buses may not run at this hour", leave.transferText())
+        assertEquals("LIS airport to Lisbon, about 30 min, about €20 by taxi, as buses may not run at this hour", leave.transferText().plain())
         assertNull(Trip(listOf(bus, move, fly), 1).taxiText())
     }
 
@@ -90,7 +105,7 @@ class FormatTest {
         val trip = Trip(listOf(train(false), TO_BANEASA), 1, listOf(Stay("Vienna", 0, Duration.ofHours(4))))
         assertEquals("about €89", trip.priceText(false))
         assertEquals("Train, then Wizz Air, via Vienna", "${trip.summary()}, ${trip.route()}")
-        assertEquals("Night train, direct", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })
+        assertEquals("Night train, 1 change", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })
         assertEquals(emptyList(), train(false).warnings())
         assertEquals("€60", Trip(listOf(TO_BANEASA), 1).priceText(false))
         assertEquals("hzpp.hr", siteName("https://www.hzpp.hr/en"))
@@ -103,6 +118,8 @@ class FormatTest {
         assertEquals("€46", Trip(listOf(train(Tariff(LocalDate.of(2026, 12, 28), 3))), 1).priceText(false))
         assertEquals("about €46", Trip(listOf(train(null)), 1).priceText(false))
         assertTrue("guess" in train(null).trainPriceText())
+        // The trip may have no flight.
+        assertFalse("flight" in train(null).trainPriceText())
         assertTrue("last checked on 28 December 2026. Buy it at least 3 days ahead." in text(3))
         assertTrue("Buy it by the day before." in text(1))
         assertFalse("Buy it" in text(0))

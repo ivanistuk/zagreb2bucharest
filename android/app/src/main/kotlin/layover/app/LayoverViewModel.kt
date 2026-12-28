@@ -25,7 +25,8 @@ import layover.Trip
 
 sealed interface Search {
     data class Running(val step: Step) : Search
-    data class Done(val result: Result, val trainsToCome: Boolean = false) : Search
+    /** [next] is what the search is still looking for. */
+    data class Done(val result: Result, val next: Step? = null) : Search
     data class Failed(val message: String) : Search
 }
 
@@ -77,7 +78,7 @@ class LayoverViewModel(app: Application) : AndroidViewModel(app) {
                     planner.search(
                         query,
                         onStep = { step -> launch(Dispatchers.Main) { if (search is Search.Running) search = Search.Running(step) } },
-                        onPartial = { found -> launch(Dispatchers.Main) { search = Search.Done(found, trainsToCome = true) } },
+                        onPartial = { found, next -> launch(Dispatchers.Main) { search = Search.Done(found, next) } },
                     )
                 }
                 Search.Done(result)

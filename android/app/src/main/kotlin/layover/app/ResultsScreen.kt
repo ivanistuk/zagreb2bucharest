@@ -61,7 +61,8 @@ fun ResultsScreen(model: LayoverViewModel, search: Search) {
                         Step.CITIES -> "Finding cities within reach…"
                         Step.FLIGHTS -> "Comparing flights from each city…"
                         Step.BUSES -> "Matching buses with the best flights…"
-                        Step.LONGER -> "Little found so far, trying longer ways…"
+                        Step.LONGER -> "Nothing found so far, trying longer ways…"
+                        Step.TRAINS -> "Nothing found so far, looking for trains…"
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
@@ -102,7 +103,7 @@ private fun Trips(model: LayoverViewModel, search: Search.Done, insets: PaddingV
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (search.result.trips.isEmpty()) {
-            if (!search.trainsToCome) item { Text("No trips found", style = MaterialTheme.typography.titleLarge) }
+            item { Text("No trips found", style = MaterialTheme.typography.titleLarge) }
         } else {
             item {
                 Column {
@@ -121,10 +122,10 @@ private fun Trips(model: LayoverViewModel, search: Search.Done, insets: PaddingV
                 }
             }
         }
-        if (search.trainsToCome) item(key = "trains") {
+        if (search.next != null) item(key = "next") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("Looking for trains, up to a minute", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (search.next == Step.TRAINS) "Looking for trains, up to a minute" else "Trying longer ways, up to a minute", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         items(search.result.notes) { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -151,7 +152,7 @@ private fun TripCard(trip: Trip, club: Boolean, onClick: () -> Unit) {
                 Text(trip.travelTime.short() + if (trip.nights > 0) " travelling" else "", style = MaterialTheme.typography.titleMedium)
             }
             RouteBar(trip)
-            Text("${trip.depart.day()}, ${trip.depart.time()} – ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyLarge)
+            Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyLarge)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium, color = muted)
             val saved = if (club) trip.legs.sumOf { WizzClub.discount(it, trip.adults) } else 0.0
             trip.taxiText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
@@ -161,7 +162,7 @@ private fun TripCard(trip: Trip, club: Boolean, onClick: () -> Unit) {
 }
 
 private fun Trip.arrivalLabel(): String =
-    if (arrive.toLocalDate() == depart.toLocalDate()) arrive.time() else "${arrive.day()}, ${arrive.time()}"
+    if (arrive.toLocalDate() == depart.toLocalDate()) arrive.time() else arrive.dayAndTime()
 
 /** The trip drawn to scale: bus, flight, and the time in between. */
 @Composable

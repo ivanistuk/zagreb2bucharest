@@ -13,7 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-enum class Step { CITIES, FLIGHTS, BUSES, LONGER }
+enum class Step { CITIES, FLIGHTS, BUSES, LONGER, TRAINS }
 
 data class Result(val trips: List<Trip>, val notes: List<String>)
 
@@ -40,8 +40,8 @@ data class Candidate(val flight: Leg, val rideFirst: Hub? = null, val rideLast: 
  * Finds one-way trips: straight there, or a bus or train combined with a flight.
  *
  * Flights through every layover city are compared first. Buses and trains are
- * looked up only for the best-looking ones, at the same time. If that finds little,
- * it tries longer ways: rides at both ends, and flights with a change from other cities.
+ * looked up only for the best-looking ones, at the same time. After that it tries
+ * longer ways: rides at both ends, and flights with a change from other cities.
  */
 class Planner(
     private val ground: GroundSource,
@@ -49,9 +49,13 @@ class Planner(
     private val fares: FareFinder,
     private val trains: TrainSource? = null,
 ) {
-    /** [onPartial] gets everything but the trains, if those are still to come. */
-    suspend fun search(q: Query, onStep: (Step) -> Unit = {}, onPartial: (Result) -> Unit = {}): Result = coroutineScope {
+    /** [onPartial] gets the trips found so far and what is still being looked for. */
+    suspend fun search(q: Query, onStep: (Step) -> Unit = {}, onPartial: (Result, Step) -> Unit = { _, _ -> }): Result = coroutineScope {
         val notes = Notes()
+        fun goOn(next: Step, found: List<Trip>) {
+            onStep(next)
+            if (found.isNotEmpty()) onPartial(Result(found, notes.list()), next)
+        }
         onStep(Step.CITIES)
         val home = localAirports(q.origin)
         val away = localAirports(q.destination)
@@ -75,13 +79,15 @@ class Planner(
         val byBus = if (direct) q.days.map { day -> async { rides.straight(day, byTrain = false) } } else emptyList()
         val firstRound = async { tidy((viaHubs + byBus).awaitAll().flatten(), q) }
         val longer = async {
-            val nonStop = candidates.any { it.flight.changes == 0 }
-            if (firstRound.await().size >= FEW_TRIPS && nonStop) return@async emptyList()
-            onStep(Step.LONGER)
+            val found = firstRound.await()
+            goOn(Step.LONGER, found)
             // Without any buses, trains have to do.
             val from = first.ifEmpty { hubs(railHome.await(), home + away, byTrain = true) }
             val to = last.ifEmpty { hubs(railAway.await(), home + away, byTrain = true) }
-            longerWays(q, home, away, from, to, notes)
+            val ways = longerWays(q, home, away, from, to, notes)
+            // With plenty of trips already, only the ways most likely to beat them are worth the wait.
+            val plenty = found.size >= FEW_TRIPS && candidates.any { it.flight.changes == 0 }
+            if (plenty) shortlist(ways.filter { couldBeat(it, found, q) }, q.copy(details = q.details / 2)) else ways
         }
         val byTrain = async {
             if (!withTrains) return@async emptyList()
@@ -97,7 +103,7 @@ class Planner(
         }
         val viaLonger = shortlist(longer.await().filter { !it.byTrain }, q).map { async { assemble(it, q, rides) } }
         val trips = tidy(firstRound.await() + viaLonger.awaitAll().flatten(), q)
-        if (withTrains && !byTrain.isCompleted) onPartial(Result(trips, notes.list()))
+        if (withTrains && !byTrain.isCompleted) goOn(Step.TRAINS, trips)
         val all = tidy(trips + byTrain.await(), q)
 
         // One site that can't be found may be gone for good, so that alone doesn't end the search.
@@ -313,7 +319,7 @@ class Planner(
         private const val HOME_AIRPORT_KM = 45.0 // airports this close belong to the city itself
         private const val HUB_AIRPORT_KM = 65.0 // how far a layover city's airport may be from its bus stop
         private const val MOST_TRAIN_SEARCHES = 10
-        private const val FEW_TRIPS = 10 // with fewer, it's worth trying longer ways
+        private const val FEW_TRIPS = 10 // with fewer, any longer way is welcome
         private const val MOST_HUBS = 25 // as many airports as fit in one search
         private const val NO_FLIGHTS = "Some flights are missing"
         private const val NO_RYANAIR = "Ryanair's own fares are incomplete"
@@ -371,6 +377,19 @@ class Planner(
                 c.rideFirst?.let { leave.depart.minusMinutes(ride(it)) } ?: leave.depart,
                 c.rideLast?.let { out.arrive.plusMinutes(ride(it)) } ?: out.arrive, q,
             )
+        }
+
+        /** Whether a trip with this flight, at its very best, could be cheaper or quicker than all [found] ones with as many nights. */
+        internal fun couldBeat(c: Candidate, found: List<Trip>, q: Query): Boolean {
+            val transfers = airportTransfers(c, q).toList()
+            val buses = c.hubs.filter { !it.byTrain }
+            // Some buses cost half of what FlixBus names as the lowest price to a city, and a few are a fifth quicker.
+            val price = c.flight.price(q.adults, wizzClub = true) + transfers.filter { !it.byTaxi }.sumOf { it.fare } +
+                buses.sumOf { hub -> hub.stops.minOf { it.city.priceHint ?: 0.0 } } * q.adults * 0.5
+            val minutes = c.flight.duration.toMinutes() + transfers.sumOf { it.duration.toMinutes() } + buses.sumOf { it.rideMinutes } * 0.8
+            return (q.minNights..q.maxNights).any { nights ->
+                found.none { it.nights == nights && it.price(false) <= price && it.travelTime.toMinutes() <= minutes }
+            }
         }
 
         /** Getting to the flight's first airport just in time, and away from its last one, with the nearest stop of a layover city. */

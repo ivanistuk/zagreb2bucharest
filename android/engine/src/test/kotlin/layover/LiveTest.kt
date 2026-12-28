@@ -38,7 +38,7 @@ class LiveTest {
         val q = Query(flixbus.findCities("Zagreb").first(), flixbus.findCities("Bucharest").first(), start, start.plusDays(27),
             maxRideHours = System.getenv("HOURS")?.toDouble() ?: 5.0, maxNights = 1)
         val result = Planner(flixbus, Kiwi(http), Ryanair(http), trains).search(
-            q, { println("${System.currentTimeMillis() - began} ms $it") }, { println("${System.currentTimeMillis() - began} ms, ${it.trips.size} trips without trains") })
+            q, { println("${System.currentTimeMillis() - began} ms $it") }, { found, next -> println("${System.currentTimeMillis() - began} ms, ${found.trips.size} trips before $next") })
         println("${System.currentTimeMillis() - began} ms, ${result.trips.size} trips, notes ${result.notes}")
         for ((nights, trips) in rank(result.trips, 10.0, wizzClub = false, all = false)) for (t in trips) {
             println("$nights nights, €%.2f, %s, %s: %s".format(t.price(false), t.travelTime, t.depart, t.legs.joinToString(" | ") {

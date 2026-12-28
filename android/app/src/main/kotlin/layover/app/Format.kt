@@ -13,8 +13,11 @@ import layover.OfflineException
 import layover.SourceException
 import layover.Trip
 
+/** A space that keeps a number and its unit, or a day and its time, on one line. */
+const val NBSP = '\u00A0'
+
 private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
-private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+private val DAY = DateTimeFormatter.ofPattern("EEE${NBSP}d${NBSP}MMM", Locale.ENGLISH)
 private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
 fun euros(amount: Double): String = "€${amount.roundToInt()}"
@@ -30,7 +33,7 @@ fun Trip.priceNote(): String = "Prices can change until you book. Transfers are 
 /** Where the price of a train comes from, and what it takes to get it. */
 fun Leg.trainPriceText(): String {
     val known = tariff
-        ?: return "The price is a guess${if (segments.any { it.sleeper }) ", with a couchette" else ""}. The real one can differ a lot, so check it before booking the flight."
+        ?: return "The price is a guess${if (segments.any { it.sleeper }) ", with a couchette" else ""}. The real one can differ a lot, so check it before booking anything."
     val inTime = when (known.daysAhead) {
         0 -> ""
         1 -> " Buy it by the day before. There are only so many tickets at this price."
@@ -44,12 +47,13 @@ fun siteName(url: String): String = url.substringAfter("://").substringBefore("/
 
 fun ZonedDateTime.time(): String = format(TIME)
 fun ZonedDateTime.day(): String = format(DAY)
+fun ZonedDateTime.dayAndTime(): String = "${day()},$NBSP${time()}"
 fun LocalDate.short(): String = format(DAY)
 
 fun Duration.short(): String = when {
-    toHours() == 0L -> "${toMinutes()} min"
-    toMinutes() % 60 == 0L -> "${toHours()} h"
-    else -> "${toHours()} h ${toMinutes() % 60} min"
+    toHours() == 0L -> "${toMinutes()}${NBSP}min"
+    toMinutes() % 60 == 0L -> "${toHours()}${NBSP}h"
+    else -> "${toHours()}${NBSP}h$NBSP${toMinutes() % 60}${NBSP}min"
 }
 
 fun nights(count: Int): String = if (count == 1) "1 night" else "$count nights"
@@ -70,11 +74,17 @@ fun Trip.summary(): String = legs.filter { it.mode != Mode.TRANSFER }
         }
     }.replaceFirstChar { it.uppercase() }
 
-/** Where the trip pauses: the layover city, or where the flight changes. */
+fun Leg.changesText(): String = when (changes) {
+    0 -> "direct"
+    1 -> "1 change"
+    else -> "$changes changes"
+}
+
+/** Where the trip pauses: the layover city, or where the flight changes. A bus or train all the way only counts its changes. */
 fun Trip.route(): String {
     val changes = legs.filter { it.mode == Mode.FLIGHT }.flatMap { leg -> leg.segments.zipWithNext { a, _ -> airportName(a.to, a.toCity) } }
     val places = listOfNotNull(stays.firstOrNull()?.city.takeIf { legs.first().isRide }) + changes + listOfNotNull(stays.lastOrNull()?.city.takeIf { legs.last().isRide })
-    return if (places.isEmpty()) "direct" else "via " + places.distinct().let { all ->
+    return if (places.isEmpty()) legs.first { it.mode != Mode.TRANSFER }.changesText() else "via " + places.distinct().let { all ->
         if (all.size == 1) all[0] else all.dropLast(1).joinToString(", ") + " and " + all.last()
     }
 }

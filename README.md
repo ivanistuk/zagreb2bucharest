@@ -43,8 +43,9 @@ trip search, and assumes that trains run alike on all workdays and on both weeke
 **No night travel** leaves out trips that are on the move between 1:00 and 5:00 local time: buses, trains,
 flights and the way to or from an airport. Staying overnight in a city on the way is still fine.
 
-**Longer ways:** if a search finds fewer than 10 trips, or no direct flight, the app also tries rides at both ends of a
-flight, such as Zagreb → Budapest → Lisbon → Coimbra, and flights with a change from or to another city.
+**Longer ways:** after showing the first trips, the app also tries rides at both ends of a flight, such as
+Zagreb → Budapest → Lisbon → Coimbra, and flights with a change from or to another city. If it has
+plenty of trips by then, it only tries the longer ways most likely to be cheaper or quicker.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such
@@ -134,6 +135,6 @@ The code is under the [MIT licence](LICENSE). That doesn't cover the data that t
 
 - Train times: [Transitous and its sources](https://transitous.org/sources/), including
   [OpenStreetMap](https://www.openstreetmap.org/copyright).
-- Airports: [OurAirports](https://ourairports.com/data/) (public domain).
+- Airports: [OurAirports](https://ourairports.com/data/) (public domain), with some cities renamed.
 - Extra cities: [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), with some names changed.
 - Icons: Google's Material icons (Apache License 2.0).

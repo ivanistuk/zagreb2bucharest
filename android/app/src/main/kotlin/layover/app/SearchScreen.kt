@@ -25,6 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DateRangePickerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -186,7 +188,7 @@ private fun nightsLabel(low: Int, high: Int) = when {
     else -> "$low to ${nights(high)}"
 }
 
-private fun hoursLabel(hours: Float) = if (hours % 1f == 0f) "${hours.toInt()} h" else "${hours.toInt()} h 30 min"
+private fun hoursLabel(hours: Float) = Duration.ofMinutes((hours * 60).toLong()).short()
 
 private fun Form.describe() = listOfNotNull(
     "${startDate.short()} – ${endDate.short()}",
@@ -197,7 +199,7 @@ private fun Form.describe() = listOfNotNull(
     "no trains".takeIf { !trains },
     "not at night".takeIf { avoidNight },
     "cabin bag".takeIf { cabinBag },
-).joinToString(" · ")
+).joinToString("$NBSP· ") { it.replace(' ', NBSP) } // lines break only between the parts
 
 @Composable
 private fun Panel(content: @Composable () -> Unit) {
@@ -313,7 +315,16 @@ private fun DatesDialog(start: LocalDate, end: LocalDate, onClose: () -> Unit, o
         DateRangePicker(
             state, Modifier.weight(1f), showModeToggle = false,
             title = { Text("Leave and arrive between", Modifier.padding(start = 24.dp, top = 20.dp), style = MaterialTheme.typography.labelLarge) },
-            colors = DatePickerDefaults.colors(dayInSelectionRangeContainerColor = MaterialTheme.colorScheme.primaryContainer),
+            headline = {
+                DateRangePickerDefaults.DateRangePickerHeadline(
+                    state.selectedStartDateMillis, state.selectedEndDateMillis, state.displayMode, remember { DatePickerDefaults.dateFormatter() },
+                    Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp), // in line with the title
+                )
+            },
+            colors = DatePickerDefaults.colors(
+                dayInSelectionRangeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                dayInSelectionRangeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
         )
     }
 }

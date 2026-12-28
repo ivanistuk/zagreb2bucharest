@@ -172,6 +172,11 @@ class OtherSourcesTest {
     }
 
     @Test
+    fun `airports are named after the city they serve, not the town they stand in`() {
+        assertEquals(listOf("Zagreb", "Verona", "Trieste", "Graz"), listOf("ZAG", "VRN", "TRS", "GRZ").map { Airports[it]!!.city })
+    }
+
+    @Test
     fun `Ryanair skips days without a fare`() = runBlocking {
         val fares = """{"outbound":{"fares":[
             {"day":"2027-02-01","departureDate":null,"arrivalDate":null,"price":null,"unavailable":true},

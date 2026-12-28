@@ -167,9 +167,10 @@ class PlannerTest {
         val days = (0L..6L).map { MONDAY.plusDays(it) }
         val trains = FakeTrains(listOf(BUDAPEST, BUDAPEST.copy(id = "2", lat = 48.2, lon = 16.4)), days.map { train(it, "07:00", "11:30") }, homeOnly = false)
         val flights = FakeFlights(days.flatMap { listOf(flight(it, "18:00", "19:30"), flight(it, "18:00", "19:30").copy(from = "VIE")) })
-        var early: Result? = null
-        val result = Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), flights, FakeFares(), trains).search(query(), onPartial = { early = it })
-        assertEquals(listOf(Mode.BUS), early!!.trips.map { it.legs.first().mode })
+        val early = mutableListOf<Pair<Step, List<Mode>>>()
+        val result = Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), flights, FakeFares(), trains)
+            .search(query(), onPartial = { found, next -> early += next to found.trips.map { it.legs.first().mode } })
+        assertEquals(listOf(Step.LONGER to listOf(Mode.BUS), Step.TRAINS to listOf(Mode.BUS)), early)
         assertEquals(10, trains.asked.size)
         assertEquals(11, result.trips.size)
     }
@@ -342,14 +343,23 @@ class PlannerTest {
     }
 
     @Test
-    fun `without a direct flight, one with a change from another city is worth a look`() = runTest {
+    fun `flights with a change from another city are tried after the first trips are shown`() = runTest {
         val rides = listOf(bus(FRIDAY, "07:30", "12:20"))
         val changing = flight(FRIDAY, "18:00", "22:30").copy(changes = 1)
         assertEquals("Budapest", search(rides, listOf(changing)).trips.single().via)
-        // Not when there are enough other trips, and never from an airport that wasn't asked for.
-        val enough = (10..19).map { flight(FRIDAY, "$it:00", "23:00", price = it.toDouble()) }
-        val night = listOf(bus(FRIDAY.minusDays(1), "19:00", "23:50"), bus(FRIDAY.minusDays(1), "18:30", "23:20"))
-        assertTrue(search(night, enough + changing, q = query { copy(maxNights = 1) }).trips.none { t -> t.legs.any { it.changes == 1 } })
+        // However many others there are, as those may all cost more.
+        val dear = (17..21).map { flight(FRIDAY, "$it:00", "23:00", price = 200.0) }
+        val early = mutableListOf<Pair<Step, Int>>()
+        val all = Planner(FakeGround(rides + bus(FRIDAY, "06:30", "11:20")), FakeFlights(dear + changing), FakeFares())
+            .search(query(), onPartial = { found, next -> early += next to found.trips.size }).trips
+        assertEquals(listOf(Step.LONGER to 10), early)
+        assertEquals(10 to 2, all.count { it.price(false) > 200 } to all.count { it.legs.any { leg -> leg.changes == 1 } })
+        // With enough others, one that can only be dearer and slower than those isn't worth looking up buses for.
+        val hub = Hub(Airports["BUD"]!!, listOf(Hub.Stop(BUDAPEST, 15.0)))
+        fun worth(price: Double, end: String) = Planner.couldBeat(Candidate(flight(FRIDAY, "18:00", end, price), hub), listOf(trip(60.0, 10)), query())
+        assertEquals(listOf(true, true, false), listOf(worth(30.0, "23:59"), worth(100.0, "20:00"), worth(100.0, "23:59")))
+        assertTrue(Planner.couldBeat(Candidate(flight(FRIDAY, "18:00", "23:59", 100.0), hub), listOf(trip(60.0, 10)), query { copy(maxNights = 1) })) // none with a night yet
+        // And never from an airport that wasn't asked for.
         val elsewhere = object : FlightSource {
             override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean) = emptyList<Leg>()
             override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int) = listOf(changing.copy(from = "TSF"), changing.copy(to = "SOF"))

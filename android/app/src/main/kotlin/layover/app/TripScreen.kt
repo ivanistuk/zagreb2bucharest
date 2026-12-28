@@ -101,7 +101,7 @@ private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
             }
             val facts = listOfNotNull(
                 leg.duration.short(),
-                (if (leg.changes == 1) "1 change" else "${leg.changes} changes").takeIf { leg.changes > 0 && !flight },
+                leg.changesText().takeIf { leg.changes > 0 && !flight },
                 (if (adults == 1) "cabin bag included" else "cabin bag included for each").takeIf { leg.cabinBag },
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
