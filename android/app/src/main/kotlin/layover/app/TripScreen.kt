@@ -59,6 +59,7 @@ fun TripScreen(open: OpenTrip, route: String, club: Boolean, onBack: () -> Unit)
                 Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
                 if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", color = muted)
             }
+            trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             trip.legs.forEachIndexed { i, leg ->
                 if (i > 0) trip.pauseBefore(i)?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
                 if (leg.mode == Mode.TRANSFER) TransferRow(leg) else LegCard(leg, trip.adults, club)

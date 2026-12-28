@@ -43,7 +43,9 @@ private fun App(model: LayoverViewModel = viewModel()) {
     when {
         search == null -> screens.SaveableStateProvider("search") { SearchScreen(model) }
         open != null -> TripScreen(open, route, model.settings.wizzClub, model::back)
-        else -> screens.SaveableStateProvider("results ${model.searchCount}") { ResultsScreen(model, search, route) }
+        else -> model.period.let { period ->
+            screens.SaveableStateProvider("results ${model.searchCount} ${period?.start}") { ResultsScreen(model, search, period?.text() ?: route) }
+        }
     }
 }
 

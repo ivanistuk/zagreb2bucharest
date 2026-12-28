@@ -14,9 +14,10 @@ internal fun booked(tickets: List<Leg>): Leg = Leg(
     tickets.size - 1, tickets.flatMap { it.segments }, cabinBag = tickets.all { it.cabinBag }, tickets = tickets,
 )
 
-/** Whether there's time to collect bags, check in again and still be fine if the first flight is a bit late. */
-private fun canChange(arrive: ZonedDateTime, depart: ZonedDateTime, q: Query) =
-    arrive.plusMinutes(q.delayMinutes + q.airportMinutes) <= depart
+private fun canChange(arrive: ZonedDateTime, depart: ZonedDateTime, q: Query) = arrive.plusMinutes(q.changeMinutes) <= depart
+
+/** Whether there's enough time between flights that are booked one by one. */
+internal fun Leg.leavesTime(q: Query): Boolean = tickets.zipWithNext().all { (a, b) -> canChange(a.arrive, b.depart, q) }
 
 /** Every pair of a flight from [first] and one from [then] that leaves the same airport later on, with [nights] in between. */
 internal fun pairs(first: List<Leg>, then: List<Leg>, nights: IntRange, q: Query): List<Pair<Leg, Leg>> {

@@ -5,7 +5,8 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets and Ryanair's own price for every one of its flights are only in the app.
+separate flight tickets, tight trips, the lowest price of each weekend and Ryanair's own price for every one of its
+flights are only in the app.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -56,13 +57,28 @@ plenty of trips by then, it only tries the longer ways most likely to be cheaper
 **Separate flight tickets:** for flights with a change, Kiwi adds a fee of about €20 per person (seen in December
 2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
 own fares, and for the few trips with other airlines where it matters, Kiwi's price for each single flight. It only
-does this if there are at least 2 h 45 min to change at the same airport. You collect your bags and check in again. If
-you miss the second flight, you pay for a new one yourself. Kiwi's price can include its Connection Protection, which
-helps then: both bookings opened in December 2026 had it, but Kiwi's terms only promise it for some. If you allow nights on
-the way, the app also tries one or more in the city between two Ryanair flights.
+does this if there's enough time to change at the same airport: 45 minutes more than you want to be there before a
+flight, so usually 2 h 45 min. You collect your bags and check in again. If you miss the second flight, you pay for a
+new one yourself. Kiwi's price can include its Connection Protection, which helps then: both bookings opened in December
+2026 had it, but Kiwi's terms only promise it for some. If you allow nights on the way, the app also tries one or more
+in the city between two Ryanair flights.
+
+**Time at the airport** before a flight is 2 hours, unless you choose another time from 1 to 3 hours. After a bus or
+train, the app adds 45 minutes in case it's late.
+
+**Tight trips** leave less time than that: at least 1 hour to change between two flights at the same airport, or up to
+30 minutes less before a flight, but never less than 1 hour. The app lists the best three of them separately, and only
+if they're clearly cheaper (more than €5) than every other trip with as many nights, or clearly better for what an hour
+is worth to you. Each one says where the time is short. For a quick change, take hand luggage only and have the next
+boarding pass ready.
+
+**Each weekend:** above the trips, the app shows the lowest price of each weekend, or of each week if the search isn't
+only about weekends. Tap one to see only its trips. The app then searches it alone, which takes up to a minute and
+sometimes finds better trips, because Kiwi only lists so many flights per search.
 
 **Age of the prices:** the app shows prices again for up to 6 hours without asking the sites, and says when they were checked.
-"Refresh" checks all of them again. If a site doesn't answer, the older price stays and the app says so.
+"Refresh" checks all of them again, or only those of a weekend if you've opened one. If a site doesn't answer, the
+older price stays and the app says so.
 
 **Booking:** the buttons on a trip's screen open the site to book on. Wizz Air's and Ryanair's open their own app instead, if
 it's installed. In Ryanair's app, the search is filled in and "Let's go" shows the flight. That kind of link isn't documented, so

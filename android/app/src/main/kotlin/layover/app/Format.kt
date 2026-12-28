@@ -13,6 +13,7 @@ import layover.Leg
 import layover.Mode
 import layover.OfflineException
 import layover.SourceException
+import layover.Squeeze
 import layover.Trip
 import layover.WizzClub
 import layover.price
@@ -23,6 +24,7 @@ const val NBSP = '\u00A0'
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val DAY = DateTimeFormatter.ofPattern("EEE${NBSP}d${NBSP}MMM", Locale.ENGLISH)
+private val SHORT = DateTimeFormatter.ofPattern("d${NBSP}MMM", Locale.ENGLISH)
 private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
 fun euros(amount: Double): String = "€${amount.roundToInt()}"
@@ -40,8 +42,8 @@ fun ClosedRange<Instant>.text(now: ZonedDateTime = ZonedDateTime.now()): String 
     else "Prices checked between ${label(start)} and ${label(endInclusive)}"
 }
 
-/** The same trip has the same key in a later search. */
-fun Trip.key(): String = legs.joinToString(" ") { "${it.mode} ${it.from} ${it.to} ${it.depart.toInstant()}" }
+/** The same trip has the same key in a later search. Booked one by one with little time to change, it's another one than in a single booking. */
+fun Trip.key(): String = legs.joinToString(" ") { "${it.mode} ${it.from} ${it.to} ${it.depart.toInstant()}" } + if (squeezes.isEmpty()) "" else " tight"
 
 /** What the price of the trip leaves open. */
 fun Trip.priceNote(checked: ClosedRange<Instant>?): String = (checked?.let { "${it.text()}. They" } ?: "Prices") + " can change until you book. Transfers are estimates, and " +
@@ -67,6 +69,13 @@ fun ZonedDateTime.time(): String = format(TIME)
 fun ZonedDateTime.day(): String = format(DAY)
 fun ZonedDateTime.dayAndTime(): String = "${day()},$NBSP${time()}"
 fun LocalDate.short(): String = format(DAY)
+
+/** "8–10 Jan", "30 Jan – 1 Feb" or "10 Jan" */
+fun Period.text(): String = when {
+    start == endInclusive -> start.format(SHORT)
+    start.month == endInclusive.month -> "${start.dayOfMonth}–${endInclusive.format(SHORT)}"
+    else -> "${start.format(SHORT)} – ${endInclusive.format(SHORT)}"
+}
 
 fun Duration.short(): String = when {
     toHours() == 0L -> "${toMinutes()}${NBSP}min"
@@ -153,6 +162,17 @@ fun Trip.ticketsText(): String? {
         else -> "The first ${rides[0]}, $flights and the last ${rides[1]}"
     }
     return "$all are separate tickets. If you miss one because the one before is late, you pay for a new one yourself."
+}
+
+/** "Only 2 h 20 min to change at Memmingen airport, instead of 2 h 45 min" */
+fun Squeeze.text(): String =
+    "Only ${time.short()} ${if (change) "to change " else ""}at ${airportName(airport, Airports[airport]?.city ?: airport)} airport, instead of ${usual.short()}"
+
+/** Where a trip leaves less time than usual and what that takes, or null when it doesn't. */
+fun Trip.tightText(): String? {
+    if (squeezes.isEmpty()) return null
+    val advice = if (squeezes.any { it.change }) "There's little time left if the first flight is late. Take hand luggage only and have the boarding pass for the second one on your phone." else "Check in online before you leave."
+    return (squeezes.map { it.text() } + advice).joinToString(". ")
 }
 
 /** What the time before leg [i] is for, or null when there's hardly any. */
@@ -281,7 +301,7 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     val head = listOfNotNull(
         "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",
         nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, discountText(club),
-    ).joinToString("\n")
+    ).plus(squeezes.map { it.text() }).joinToString("\n")
     val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
 }

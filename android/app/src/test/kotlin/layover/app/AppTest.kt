@@ -15,8 +15,11 @@ import kotlinx.serialization.json.Json
 import layover.Leg
 import layover.Mode
 import layover.Offer
+import layover.Result
 import layover.Segment
+import layover.Squeeze
 import layover.Stay
+import layover.Step
 import layover.TAXI
 import layover.Tariff
 import layover.Trip
@@ -192,6 +195,39 @@ class FormatTest {
     }
 
     @Test
+    fun `a tight trip says where and what it takes`() {
+        val change = Squeeze("FMM", Duration.ofMinutes(140), Duration.ofMinutes(165), change = true)
+        val early = Squeeze("BGY", Duration.ofMinutes(90), Duration.ofMinutes(120), change = false)
+        assertEquals("Only 2 h 20 min to change at Memmingen airport, instead of 2 h 45 min", change.text().plain())
+        val trip = Trip(listOf(VIA_BERGAMO), 1)
+        assertNull(trip.tightText())
+        assertEquals("Only 1 h 30 min at Milan Bergamo airport, instead of 2 h. Check in online before you leave.", trip.copy(squeezes = listOf(early)).tightText()?.plain())
+        assertTrue("hand luggage only" in trip.copy(squeezes = listOf(early, change)).tightText()!!)
+        assertTrue("\nOnly 1 h 30 min at" in trip.copy(squeezes = listOf(early)).shareText("Zagreb → Bucharest", false, null))
+        // Kiwi's booking of the same flights is another trip.
+        assertNotEquals(trip.key(), trip.copy(squeezes = listOf(change)).key())
+    }
+
+    @Test
+    fun `a weekend is as short as possible`() {
+        fun text(from: LocalDate, days: Long) = (from..from.plusDays(days)).text().plain()
+        assertEquals(listOf("8–10 Jan", "10 Jan", "30 Jan – 1 Feb"), listOf(text(LocalDate.of(2027, 1, 8), 2), text(LocalDate.of(2027, 1, 10), 0), text(LocalDate.of(2027, 1, 30), 2)))
+    }
+
+    @Test
+    fun `a closer search adds to its weekend and to the whole list`() {
+        fun trip(day: Int, fare: Double) = Trip(listOf(Leg(Mode.BUS, "Zagreb", "Budapest", at(day, 8), at(day, 13), fare)), 1)
+        val first = LocalDate.of(2027, 2, 5)..LocalDate.of(2027, 2, 7)
+        val second = LocalDate.of(2027, 2, 12)..LocalDate.of(2027, 2, 14)
+        val main = Search.Done(Result(listOf(trip(5, 20.0), trip(12, 30.0)), listOf("main")))
+        val look = Search.Done(Result(listOf(trip(5, 18.0), trip(6, 10.0)), listOf("closer")), Step.BUSES)
+        fun show(period: Period?) = main.with(mapOf(first to look), period).let { found -> Triple(found.result.trips.map { it.price(false) }, found.result.notes, found.finished) }
+        assertEquals(Triple(listOf(18.0, 30.0, 10.0), listOf("main"), true), show(null))
+        assertEquals(Triple(listOf(18.0, 10.0), listOf("closer"), false), show(first))
+        assertEquals(Triple(listOf(30.0), listOf("main"), true), show(second))
+    }
+
+    @Test
     fun `a trip is the same one after its price changes`() {
         val trip = Trip(listOf(TO_BANEASA), 1)
         assertEquals(trip.key(), Trip(listOf(TO_BANEASA.copy(fare = 90.0, url = "other")), 1).key())
@@ -285,11 +321,12 @@ class FormTest {
 
     @Test
     fun `no search without both cities`() {
-        assertNull(Form(from = zagreb).toQuery(10f))
-        assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(10f)?.origin?.name)
-        assertEquals(listOf(Instant.MIN, Instant.EPOCH), Form(from = zagreb, to = zagreb).let { listOf(it.toQuery(10f), it.toQuery(10f, Instant.EPOCH)) }.map { it?.pricesSince })
-        assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, avoidNight = it).toQuery(10f)?.avoidNight })
-        assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, cabinBag = it).toQuery(10f)?.cabinBag })
+        assertNull(Form(from = zagreb).toQuery(Settings()))
+        assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(Settings())?.origin?.name)
+        assertEquals(listOf(Instant.MIN, Instant.EPOCH), Form(from = zagreb, to = zagreb).let { listOf(it.toQuery(Settings()), it.toQuery(Settings(), Instant.EPOCH)) }.map { it?.pricesSince })
+        assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, avoidNight = it).toQuery(Settings())?.avoidNight })
+        assertEquals(listOf(false, true), listOf(false, true).map { Form(from = zagreb, to = zagreb, cabinBag = it).toQuery(Settings())?.cabinBag })
+        assertEquals(75L to 7.0, Form(from = zagreb, to = zagreb).toQuery(Settings(airportMinutes = 75, hourValue = 7f))?.let { it.airportMinutes to it.valuePerHour })
     }
 
     @Test

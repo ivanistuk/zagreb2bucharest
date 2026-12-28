@@ -46,12 +46,12 @@ data class Form(
     }
 
     /** Prices from before [pricesSince] are checked again. */
-    fun toQuery(hourValue: Float, pricesSince: Instant = Instant.MIN): Query? {
+    fun toQuery(settings: Settings, pricesSince: Instant = Instant.MIN): Query? {
         return Query(
             origin = (from ?: return null).toCity(), destination = (to ?: return null).toCity(),
             start = startDate, end = endDate, adults = adults, maxRideHours = maxRideHours.toDouble(),
             minNights = minNights, maxNights = maxNights, weekendOnly = weekendOnly, trains = trains, avoidNight = avoidNight,
-            cabinBag = cabinBag, valuePerHour = hourValue.toDouble(), now = Instant.now(), pricesSince = pricesSince,
+            cabinBag = cabinBag, airportMinutes = settings.airportMinutes.toLong(), valuePerHour = settings.hourValue.toDouble(), now = Instant.now(), pricesSince = pricesSince,
         )
     }
 }
@@ -60,6 +60,8 @@ data class Form(
 data class Settings(
     val wizzClub: Boolean = false,
     val hourValue: Float = 10f,
+    /** How long to be at an airport before a flight. */
+    val airportMinutes: Int = 120,
     val form: Form = Form(),
     val recent: List<Form> = emptyList(),
 ) {

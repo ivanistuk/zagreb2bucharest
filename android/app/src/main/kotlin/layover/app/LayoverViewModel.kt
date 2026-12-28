@@ -26,13 +26,6 @@ import layover.Step
 import layover.Transitous
 import layover.Trip
 
-sealed interface Search {
-    data class Running(val step: Step) : Search
-    /** [next] is what the search is still looking for. While [refreshing], the prices are being checked again. */
-    data class Done(val result: Result, val next: Step? = null, val refreshing: Boolean = false) : Search
-    data class Failed(val message: String) : Search
-}
-
 /** A trip on its own screen, and when its prices were [checked]. */
 data class OpenTrip(val trip: Trip, val checked: ClosedRange<Instant>?)
 
@@ -45,6 +38,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "Zagreb2Bucharest/${BuildConfig.VERSION_NAME} (+$it)") }
     private val planner = Planner(flixbus, Kiwi(http), Ryanair(http), trains)
     private var job: Job? = null
+    private var query: Query? = null
 
     var settings by mutableStateOf(store.load())
         private set
@@ -61,10 +55,29 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     var openTrip by mutableStateOf<OpenTrip?>(null)
         private set
 
+    /** The weekends or weeks of the search. */
+    val periods: List<Period> get() = query?.periods.orEmpty()
+
+    /** The one of the [periods] on screen, or null for all of them. */
+    var period by mutableStateOf<Period?>(null)
+        private set
+
+    /** Closer searches of single [periods]. */
+    var closer by mutableStateOf(emptyMap<Period, Search.Done>())
+        private set
+    private var looking: Job? = null
+
+    /** The key of a trip to open as soon as it's found. */
+    private var wanted: String? = null
+
     init {
         viewModelScope.launch(Dispatchers.IO) { cache.prune() }
         // Android can end the app in the background. The answers are saved, so the same search is quick.
-        if (saved[SEARCHING] ?: false) settings.form.fromToday().toQuery(settings.hourValue)?.let { run(it, reopen = saved[TRIP]) }
+        if (saved[SEARCHING] ?: false) settings.form.fromToday().toQuery(settings)?.let { query ->
+            wanted = saved[TRIP]
+            run(query)
+            query.periods.find { it.start.toString() == saved[PERIOD] }?.let(::open)
+        }
     }
 
     fun change(update: Settings.() -> Settings) {
@@ -78,30 +91,25 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
 
     fun start(form: Form = settings.form) {
         val current = form.fromToday()
-        val query = current.toQuery(settings.hourValue) ?: return
+        val query = current.toQuery(settings) ?: return
         change { remember(current) }
         close()
+        closePeriod()
+        closer = emptyMap()
         searchCount++
         run(query)
     }
 
-    /** Checks all prices again. Until that's done, the trips stay as they are. */
+    /** Checks all prices on screen again. Until that's done, the trips stay as they are. */
     fun refresh() {
         val before = search as? Search.Done ?: return
-        run(settings.form.fromToday().toQuery(settings.hourValue, pricesSince = Instant.now()) ?: return, before)
+        period?.let { return look(it, refresh = true) }
+        run(settings.form.fromToday().toQuery(settings, pricesSince = Instant.now()) ?: return, before)
     }
 
-    /** [before] stays on screen during the search. [reopen] is the key of a trip to open as soon as it's found. */
-    private fun run(query: Query, before: Search.Done? = null, reopen: String? = null) {
-        var wanted = reopen
-        /** Whether there's no trip left to wait for. */
-        fun reopened(result: Result): Boolean {
-            result.trips.find { it.key() == wanted }?.let {
-                openTrip = OpenTrip(it, result.checked)
-                wanted = null
-            }
-            return wanted == null
-        }
+    /** [before] stays on screen during the search. */
+    private fun run(query: Query, before: Search.Done? = null) {
+        this.query = query
         saved[SEARCHING] = true
         search = before?.copy(refreshing = true) ?: Search.Running(Step.CITIES)
         job?.cancel()
@@ -114,41 +122,107 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
                         onPartial = { found, next -> launch(Dispatchers.Main) { if (before == null && reopened(found)) search = Search.Done(found, next) } },
                     )
                 }
-                openTrip?.let { open -> wanted = open.trip.key() }
-                reopened(result)
-                if (openTrip == null) saved.remove<String>(TRIP) // it's gone
+                if (before != null) {
+                    // Those prices are older now.
+                    closer = emptyMap()
+                    period?.let(::look)
+                }
+                update(result, last = period == null)
                 Search.Done(result)
             } catch (e: SourceException) {
+                if (before == null) closePeriod()
                 val problem = "The prices couldn't be checked again. ${e.advice()}"
-                before?.copy(result = before.result.let { it.copy(notes = (it.notes + problem).distinct()) }) ?: Search.Failed(e.advice())
+                before?.copy(result = before.result.noting(problem)) ?: Search.Failed(e.advice())
             }
         }
     }
 
-    fun open(trip: Trip) {
-        openTrip = OpenTrip(trip, (search as? Search.Done)?.result?.checked)
+    /** Shows only the trips of one of the [periods] and searches it alone, which can find more. */
+    fun open(period: Period) {
+        this.period = period
+        saved[PERIOD] = period.start.toString()
+        if (closer[period]?.let { it.finished && !it.failed } != true) look(period)
+    }
+
+    /** With [refresh], all prices of the [period] are checked again. */
+    private fun look(period: Period, refresh: Boolean = false) {
+        val before = closer[period]?.let { if (it.failed) it.result.copy(notes = emptyList()) else it.result } ?: Result(emptyList(), emptyList())
+        closer += period to Search.Done(before, Step.CITIES, refresh)
+        looking?.cancel()
+        looking = viewModelScope.launch {
+            job?.join() // two searches at once would be too much for Kiwi
+            val all = query ?: return@launch
+            val now = Instant.now()
+            val query = all.only(period).copy(now = now, pricesSince = if (refresh) now else all.pricesSince)
+            val done = try {
+                val result = withContext(Dispatchers.Default) {
+                    planner.search(query, onPartial = { found, next -> launch(Dispatchers.Main) { if (!refresh && reopened(found)) closer += period to Search.Done(found, next) } })
+                }
+                // The main search has older prices for the same trips.
+                if (refresh) (search as? Search.Done)?.let { search = it.copy(result = it.result.without(period)) }
+                update((search as? Search.Done)?.let { it.result.only(period) + result } ?: result, last = true)
+                Search.Done(result)
+            } catch (e: SourceException) {
+                Search.Done(before.noting(if (refresh) "The prices couldn't be checked again. ${e.advice()}" else "A closer search didn't work. ${e.advice()}"), failed = true)
+            }
+            closer += period to done
+        }
+    }
+
+    private fun Result.noting(problem: String) = copy(notes = (notes + problem).distinct())
+
+    /** Opens the [wanted] trip if it's there. Says whether there's none left to wait for. */
+    private fun reopened(result: Result): Boolean {
+        (result.trips + result.tight).find { it.key() == wanted }?.let {
+            openTrip = OpenTrip(it, result.checked)
+            wanted = null
+        }
+        return wanted == null
+    }
+
+    /** Shows the new price of an open trip. After the [last] search, there's no trip to wait for any more. */
+    private fun update(result: Result, last: Boolean) {
+        openTrip?.let { wanted = it.trip.key() }
+        reopened(result)
+        if (!last) return
+        wanted = null
+        if (openTrip == null) saved.remove<String>(TRIP) // it's gone
+    }
+
+    fun open(trip: Trip, checked: ClosedRange<Instant>?) {
+        openTrip = OpenTrip(trip, checked)
         saved[TRIP] = trip.key()
     }
 
     private fun close() {
         openTrip = null
+        wanted = null
         saved.remove<String>(TRIP)
     }
 
+    private fun closePeriod() {
+        looking?.cancel()
+        period = null
+        saved.remove<String>(PERIOD)
+    }
+
     fun back() {
-        if (openTrip != null) {
-            close()
-        } else {
-            job?.cancel()
-            search = null
-            saved[SEARCHING] = false
-            saved.remove<String>(TRIP)
+        when {
+            openTrip != null -> close()
+            period != null -> closePeriod()
+            else -> {
+                job?.cancel()
+                search = null
+                saved[SEARCHING] = false
+                close()
+            }
         }
     }
 
     /** What to bring back after Android ended the app in the background. */
     private companion object {
         const val SEARCHING = "searching"
+        const val PERIOD = "period"
         const val TRIP = "trip"
         const val COUNT = "count"
     }

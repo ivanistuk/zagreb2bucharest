@@ -84,8 +84,11 @@ data class Leg(
 /** A stop in a [city] on the way, between a ride and a flight or between two flights. Its [time] leaves out getting to and from the airport and the wait there. */
 data class Stay(val city: String, val nights: Int, val time: Duration)
 
-/** [stays] has one wherever a ride or a flight follows another. */
-data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = emptyList()) {
+/** Less [time] than [usual] at an [airport]: before a flight, or to [change] between two that are booked one by one. */
+data class Squeeze(val airport: String, val time: Duration, val usual: Duration, val change: Boolean)
+
+/** [stays] has one wherever a ride or a flight follows another. [squeezes] says where there's less time than asked for. */
+data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = emptyList(), val squeezes: List<Squeeze> = emptyList()) {
     val depart: ZonedDateTime get() = legs.first().depart
     val arrive: ZonedDateTime get() = legs.last().arrive
     val elapsed: Duration get() = Duration.between(depart, arrive)
@@ -97,6 +100,10 @@ data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = em
     val travelTime: Duration get() = stays.filter { it.nights > 0 }.fold(elapsed) { rest, stay -> rest - stay.time }
 
     val byTrain: Boolean get() = legs.any { it.mode == Mode.TRAIN }
+
+    /** The rides and flights, to tell whether two trips are the same apart from getting to and from airports. */
+    internal val rides: List<Any>
+        get() = legs.filter { it.mode != Mode.TRANSFER }.map { listOf(it.mode, it.from, it.to, it.depart.toInstant(), it.arrive.toInstant()) }
 
     /** Whether the price holds a guess that matters. A bus or train to an airport is too cheap to count. */
     val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN && it.tariff == null || it.byTaxi }
@@ -167,12 +174,46 @@ data class Query(
     val now: Instant = Instant.MIN,
     /** Prices that were checked before this moment are asked for again. */
     val pricesSince: Instant = Instant.MIN,
+    /** The least time between two flights booked one by one, if it isn't the usual. */
+    val shortestChange: Long? = null,
+    /** Latest departure, if it's earlier than the latest arrival. */
+    val leaveBy: LocalDate? = null,
 ) {
     /** Days a trip may involve a flight. */
     val days: List<LocalDate>
         get() = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }
             .filter { !weekendOnly || it.dayOfWeek.value >= 5 }.toList()
+
+    /** Time to collect bags, check in again and still be fine if the first flight is a bit late. */
+    val changeMinutes: Long get() = shortestChange ?: (airportMinutes + delayMinutes)
+
+    /** The same search for trips that only just miss it: with less time at airports and between flights. */
+    val tight: Query
+        get() = copy(
+            airportMinutes = minOf(airportMinutes, maxOf(LEAST_AT_AIRPORT, airportMinutes - LESS_AT_AIRPORT)),
+            shortestChange = minOf(changeMinutes, SHORTEST_CHANGE),
+        )
+
+    /** The weekends of the search, or its weeks if it isn't only about weekends. */
+    val periods: List<ClosedRange<LocalDate>>
+        get() = days.groupBy { it.week }.values.map { it.first()..it.last() }
+
+    /** The same search, only for trips that leave in one of the [periods]. */
+    fun only(period: ClosedRange<LocalDate>): Query = copy(
+        start = period.start, leaveBy = period.endInclusive,
+        end = if (weekendOnly) period.endInclusive else minOf(end, period.endInclusive.plusDays(maxNights + 1L)),
+    )
+
+    companion object {
+        /** Enough to change between two flights at the same airport with hand luggage only, as long as the first one is on time. */
+        const val SHORTEST_CHANGE = 60L
+        private const val LEAST_AT_AIRPORT = 60L
+        private const val LESS_AT_AIRPORT = 30L
+    }
 }
+
+/** The Monday of the week, which stands for the week and its weekend. */
+val LocalDate.week: LocalDate get() = minusDays(dayOfWeek.value - 1L)
 
 /** How many nights you'd need a bed for: the number of 03:00s in the gap. */
 fun nightsBetween(start: ZonedDateTime, end: ZonedDateTime): Int {

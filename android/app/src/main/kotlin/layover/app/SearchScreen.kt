@@ -127,6 +127,18 @@ fun SearchScreen(model: LayoverViewModel) {
                         valueRange = 1f..12f, steps = 21, colors = sliderColors(),
                         modifier = Modifier.semantics { contentDescription = ride },
                     )
+                    val airport = model.settings.airportMinutes
+                    SliderHeader("At the airport before a flight", Duration.ofMinutes(airport.toLong()).short())
+                    Slider(
+                        value = airport.toFloat(),
+                        onValueChange = { v -> model.change { copy(airportMinutes = (v / 15).roundToInt() * 15) } },
+                        valueRange = 60f..180f, steps = 7, colors = sliderColors(),
+                        modifier = Modifier.semantics { contentDescription = "At the airport before a flight" },
+                    )
+                    Text(
+                        "Changing between separate flights takes 45 min more, in case the first one is late. Much better trips with less time are listed separately.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 if (model.hasTrains) {
                     HorizontalDivider(Modifier.padding(start = 16.dp))

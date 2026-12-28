@@ -37,6 +37,8 @@ private fun trip(price: Double, hours: Long, start: ZonedDateTime = at(FRIDAY, "
     Trip(listOf(Leg(Mode.BUS, "a", "b", start, start.plusHours(hours), price)), 1, if (nights > 0) listOf(Stay("c", nights, Duration.ZERO)) else emptyList())
 /** All legs, with 2 hours before each flight and 30 minutes after it. */
 private fun moving(trip: Trip) = trip.legs.fold(Duration.ZERO) { sum, leg -> sum + leg.duration + Duration.ofMinutes(if (leg.mode == Mode.FLIGHT) 150 else 0) }
+private val Trip.flights: List<Leg> get() = legs.filter { it.mode == Mode.FLIGHT }
+private val Trip.flight: Leg get() = flights.single()
 private fun query(change: Query.() -> Query = { this }) = Query(ZAGREB, BUCHAREST, MONDAY, MONDAY.plusDays(6)).change()
 
 private class FakeGround(val rides: List<Leg>, val error: SourceException? = null) : GroundSource {
@@ -460,7 +462,7 @@ class PlannerTest {
     fun `flights that Kiwi doesn't list are joined, and Kiwi is asked for its price`() = runTest {
         val fares = listOf(
             single("ZAG", "BGY", FRIDAY, "11:05", "12:20", 45.0), single("BGY", "OTP", FRIDAY, "16:00", "18:10", 48.0),
-            single("BGY", "OTP", FRIDAY, "14:00", "16:10", 5.0), single("ZAG", "MLA", FRIDAY, "09:00", "11:00", 1.0), // too soon, and no way on
+            single("BGY", "OTP", FRIDAY, "13:00", "15:10", 5.0), single("ZAG", "MLA", FRIDAY, "09:00", "11:00", 1.0), // too soon, and no way on
         )
         suspend fun leg(kiwi: FakeFlights) = Planner(FakeGround(emptyList()), kiwi, FakeFares(fares)).search(query()).trips.single().legs.single { it.mode == Mode.FLIGHT }
         val dearer = FakeFlights(emptyList(), offer = Offer(133.0, "kiwi"))
@@ -469,6 +471,117 @@ class PlannerTest {
         assertEquals(null to 2, leg(FakeFlights(emptyList())).let { it.together to it.tickets.size })
         // If Kiwi is cheaper after all, that's the way to book.
         assertEquals(listOf(80.0, "kiwi", 0), leg(FakeFlights(emptyList(), offer = Offer(80.0, "kiwi"))).let { listOf(it.fare, it.url, it.tickets.size) })
+    }
+
+    @Test
+    fun `an hour between two flights at the same airport is enough for a tight trip`() = runTest {
+        val first = single("ZAG", "BGY", FRIDAY, "11:05", "12:20", 45.0)
+        fun onward(start: String, end: String, price: Double) = single("BGY", "OTP", FRIDAY, start, end, price)
+        val usual = onward("15:05", "17:15", 48.0)
+        suspend fun find(vararg fares: Leg, offer: Offer? = null) =
+            Planner(FakeGround(emptyList()), FakeFlights(emptyList(), offer = offer), FakeFares(fares.toList())).search(query())
+        val both = find(first, usual, onward("13:20", "15:30", 20.0), onward("13:19", "15:29", 5.0))
+        assertEquals(listOf(usual.depart), both.trips.map { it.flight.tickets[1].depart })
+        assertEquals(listOf(Squeeze("BGY", Duration.ofMinutes(60), Duration.ofMinutes(165), change = true)), both.tight.single().squeezes)
+        assertEquals(65.0, both.tight.single().flight.fare)
+        // A little cheaper or quicker isn't worth it, but it may be the only way.
+        assertTrue(find(first, usual, onward("14:50", "17:00", 45.0)).tight.isEmpty())
+        assertEquals(listOf(0, 1), find(first, onward("13:20", "15:30", 90.0)).let { listOf(it.trips.size, it.tight.size) })
+        // Booked together, a missed flight is Kiwi's problem. So if that costs no more, there's nothing tight about it.
+        val together = find(first, onward("13:20", "15:30", 20.0), offer = Offer(60.0, "kiwi"))
+        assertEquals(listOf(60.0) to 0, together.trips.map { it.flight.fare } to together.tight.size)
+    }
+
+    @Test
+    fun `Kiwi's booking stays where its flights leave too little time to book them one by one`() = runTest {
+        val flights = listOf(single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 30.0), single("FMM", "OTP", FRIDAY, "11:15", "13:05", 40.0))
+        fun offer(carrier: String) = booked(flights.map { f -> f.copy(carrier = carrier, segments = f.segments.map { it.copy(carrier = carrier) }) }).copy(fare = 120.0, url = "kiwi", tickets = emptyList())
+        for ((offer, singles, fares) in listOf(
+            Triple(offer("Ryanair"), emptyList<Leg>(), flights),
+            Triple(offer("Wizz Air"), flights, emptyList()), // looked up one by one on Kiwi
+        )) {
+            val result = search(emptyList(), listOf(offer) + singles, fares)
+            assertEquals(listOf(120.0 to 0), result.trips.map { it.flight.fare to it.flight.tickets.size })
+            assertEquals(listOf(Triple(70.0, 2, Duration.ofMinutes(140))), result.tight.map { Triple(it.flight.fare, it.flight.tickets.size, it.squeezes.single().time) })
+        }
+    }
+
+    @Test
+    fun `half an hour less at the airport is tight, too`() = runTest {
+        // Arrives 12:20 and needs about 45 minutes to the airport, so 45 minutes of slack and 90 there end before 15:25.
+        val rides = listOf(bus(FRIDAY, "07:30", "12:20"))
+        val result = search(rides, listOf(flight(FRIDAY, "15:25", "16:55", 20.0), flight(FRIDAY, "21:00", "22:30", 30.0), flight(FRIDAY, "14:30", "16:00", 1.0)))
+        assertEquals(listOf(30.0), result.trips.map { it.flight.fare })
+        val squeeze = result.tight.single().also { assertEquals(20.0, it.flight.fare) }.squeezes.single()
+        assertEquals(listOf("BUD", Duration.ofMinutes(165), false), listOf(squeeze.airport, squeeze.usual, squeeze.change))
+        assertTrue(squeeze.time in Duration.ofMinutes(135)..Duration.ofMinutes(164))
+        // The time that's asked for decides what's tight, and an hour is the least.
+        assertEquals(listOf(90L, 60L, 60L), listOf(120L, 75L, 60L).map { query { copy(airportMinutes = it) }.tight.airportMinutes })
+        val quick = search(rides, listOf(flight(FRIDAY, "15:25", "16:55", 20.0)), q = query { copy(airportMinutes = 90) })
+        assertEquals(1 to 0, quick.trips.size to quick.tight.size)
+        // A flight just after 5 in the morning needs less time there, or a trip at night.
+        val early = listOf(flight(FRIDAY, "07:10", "08:40").copy(from = "ZAG", to = "OTP"))
+        val day = search(emptyList(), early, q = query { copy(avoidNight = true) })
+        assertEquals(listOf(0, 1), listOf(day.trips.size, day.tight.size))
+    }
+
+    @Test
+    fun `tight trips have to be clearly better than those with as many nights`() {
+        val usual = listOf(trip(100.0, 10), trip(50.0, 10, nights = 1))
+        fun worth(vararg tight: Trip) = worthIt(tight.toList(), usual, wizzClub = false).map { it.price(false) }
+        assertEquals(listOf(94.0), worth(trip(94.0, 10), trip(94.0, 11)))
+        assertTrue(worth(trip(96.0, 10)).isEmpty()) // hardly cheaper
+        assertEquals(listOf(110.0), worth(trip(110.0, 9), trip(120.0, 9)))
+        assertEquals(listOf(200.0), worth(trip(200.0, 30, nights = 2), trip(60.0, 12, nights = 1)))
+        // The best few to show, each flight once for as many nights.
+        fun flying(price: Double, day: LocalDate, end: String, nights: Int = 0) =
+            trip(price, 1, at(day, "08:00"), nights).let { it.copy(legs = it.legs + Leg(Mode.FLIGHT, "ZAG", "BGY", at(day, "12:00"), at(day, end), 0.0)) }
+        // Quicker alone isn't enough if it costs more than the time is worth.
+        fun shown(price: Double, hours: Long, value: Double) = rankTight(listOf(trip(price, hours)), usual, value, wizzClub = false).size
+        assertEquals(listOf(0, 1, 1, 0), listOf(shown(150.0, 9, 20.0), shown(150.0, 9, 60.0), shown(90.0, 20, 20.0), shown(97.0, 20, 20.0)))
+        fun best(vararg tight: Trip) = rankTight(tight.toList(), emptyList(), 10.0, wizzClub = false).map { it.price(false) }
+        assertEquals(listOf(60.0, 65.0, 80.0), best(flying(80.0, FRIDAY, "13:00"), flying(70.0, FRIDAY.plusDays(1), "15:00"), flying(65.0, FRIDAY, "13:00", nights = 1), flying(60.0, FRIDAY, "13:00", nights = 2)))
+        val slower = Leg(Mode.TRANSFER, "BGY", "Bergamo", at(FRIDAY, "13:30"), at(FRIDAY, "17:00"), 0.0)
+        assertEquals(listOf(80.0), best(flying(80.0, FRIDAY, "13:00"), flying(75.0, FRIDAY, "13:00").let { it.copy(legs = it.legs + slower) }))
+    }
+
+    @Test
+    fun `every weekend keeps its own best way through a city`() = runTest {
+        fun weekend(friday: LocalDate, price: Double) = listOf(
+            single("ZAG", "BGY", friday, "18:40", "19:55", price), single("BGY", "OTP", friday.plusDays(1), "15:35", "17:45", 50.0),
+        )
+        val result = search(emptyList(), emptyList(), weekend(FRIDAY, 40.0) + weekend(FRIDAY.plusDays(7), 70.0), query { copy(end = FRIDAY.plusDays(9), maxNights = 1, weekendOnly = true) })
+        assertEquals(mapOf(FRIDAY to 90.0, FRIDAY.plusDays(7) to 120.0), result.trips.associate { it.depart.toLocalDate() to it.flights.sumOf { f -> f.fare } })
+    }
+
+    @Test
+    fun `a search has weekends or weeks, and each can be searched alone`() = runTest {
+        val q = query { copy(start = FRIDAY.plusDays(1), end = FRIDAY.plusDays(8), maxNights = 2) }
+        assertEquals(listOf(FRIDAY.plusDays(1)..FRIDAY.plusDays(2), FRIDAY.plusDays(3)..FRIDAY.plusDays(8)), q.periods)
+        val weekends = q.copy(weekendOnly = true)
+        assertEquals(listOf(FRIDAY.plusDays(1)..FRIDAY.plusDays(2), FRIDAY.plusDays(7)..FRIDAY.plusDays(8)), weekends.periods)
+        assertEquals(weekends.periods.last(), weekends.only(weekends.periods.last()).let { it.start..it.end })
+        // Trips leave within the week, but may arrive after it.
+        val week = q.only(q.periods.first())
+        assertEquals(FRIDAY.plusDays(5), week.end)
+        val flights = (1L..3L).map { flight(FRIDAY.plusDays(it), "10:00", "12:00", 30.0 + it).copy(from = "ZAG", to = "OTP") }
+        assertEquals(listOf(31.0, 32.0), search(emptyList(), flights, q = week).trips.map { it.flight.fare }.sorted())
+    }
+
+    @Test
+    fun `two results become one with the cheaper offers`() {
+        val old = Instant.parse("2026-12-28T08:00:00Z")
+        val later = trip(80.0, 9, at(FRIDAY.plusDays(7), "08:00"))
+        val one = Result(listOf(trip(50.0, 10), later), listOf("a"), old..old.plusSeconds(5), listOf(trip(20.0, 8)))
+        val sum = one + Result(listOf(trip(45.0, 10), trip(40.0, 12)), listOf("b", "a"), old.plusSeconds(9)..old.plusSeconds(9), listOf(trip(25.0, 8)))
+        assertEquals(listOf(45.0, 80.0, 40.0) to listOf(20.0), sum.trips.map { it.price(false) } to sum.tight.map { it.price(false) })
+        assertEquals(listOf("a", "b") to old..old.plusSeconds(9), sum.notes to sum.checked)
+        assertEquals(old..old.plusSeconds(5), (one + Result(emptyList(), emptyList())).checked)
+        val next = FRIDAY.plusDays(7)..FRIDAY.plusDays(9)
+        assertEquals(listOf(later) to 0, one.only(next).let { it.trips to it.tight.size })
+        assertEquals(listOf(50.0) to 1, one.without(next).let { r -> r.trips.map { it.price(false) } to r.tight.size })
+        // Without any trips, there are no prices either.
+        assertEquals(listOf(one.checked, null), listOf(one.without(next), one.only(next).without(next)).map { it.checked })
     }
 
     @Test
