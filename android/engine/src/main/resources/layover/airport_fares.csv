@@ -32,5 +32,5 @@ SPU,12,10.0,Platanus bus,platanus.hr
 TSF,25,12.0,ATVO bus to Venice,travel guides
 VCE,8,12.0,ATVO bus to Venice or Mestre,travel guides
 VIE,18,5.5,Railjet,wien.info
-ZAG,9,8.0,Pleso prijevoz bus to the main bus station,travel guides
+ZAG,9,0.53,"city bus 290, 30-minute ticket",zet.hr
 ZRH,9,7.8,"train, 7.20 CHF",travel guides

@@ -94,9 +94,9 @@ an update of Ryanair's app can break it.
 
 **Share** on a trip's screen sends its times, prices and booking links as a message.
 
-**To and from airports:** for 35 airports, such as Zagreb, Budapest, Vienna and Bucharest, the app has the real fare of the
-usual direct bus or train to the city. If a slower city bus costs less, as in Zagreb, you can save a bit more. The fares are in
-`android/engine/src/main/resources/layover/airport_fares.csv`, with where each one was seen: 15 on the
+**To and from airports:** for 35 airports, such as Zagreb, Budapest, Vienna and Bucharest, the app has the real fare of a
+usual bus or train to the city. For Zagreb, that's a ticket for city bus 290, not the quicker airport shuttle for about €8. The fares are in
+`android/engine/src/main/resources/layover/airport_fares.csv`, with where each one was seen: 16 on the
 site of the operator, the airport or the city, most others in travel guides. For Paris, it's the price planned for 2027. They were checked in
 December 2026, with other currencies converted at the rates of 28 December, and need updating by hand about once a year. For all other airports, the app guesses the price from the distance. Travel times
 are always a guess.
