@@ -136,6 +136,7 @@ class FlixBus(private val http: Http) : GroundSource {
                         "FlixBus", changes = r.list("legs").size - 1,
                         url = "https://shop.global.flixbus.com/search?departureCity=${from.id}&arrivalCity=${to.id}" +
                             "&rideDate=${depart.format(DOTTED)}&adult=$adults&_locale=en",
+                        id = r.textOrNull("uid").orEmpty(),
                     ) to forSale
                 }
         }
@@ -145,13 +146,16 @@ class FlixBus(private val http: Http) : GroundSource {
         fun city(key: String, stop: String) = link?.queryParameter(key)?.let { City(it, stop, "", 0.0, 0.0) }
         val from = city("departureCity", ride.from) ?: return null
         val to = city("arrivalCity", ride.to) ?: return null
-        fun Leg.off(other: Leg) = listOf(depart to other.depart, arrive to other.arrive).map { (a, b) -> Duration.between(a, b).abs() }
-        // One that was moved isn't listed at its old time any more, not even as sold out. FlixBus has no number to know it by.
-        val near = listed(from, to, ride.depart.toLocalDate(), adults)
-            .filter { (bus) -> bus.from == ride.from && bus.to == ride.to && ride.off(bus).all { it <= MOST_MOVED } }
-        val nearest = near.map { ride.off(it.first) }.minWithOrNull(compareBy({ it[0] }, { it[1] })) ?: return null
-        return near.filter { (bus, forSale) -> forSale && ride.off(bus) == nearest }.map { it.first }.minByOrNull { it.fare }
-            ?.let { ride.copy(depart = it.depart.withZoneSameInstant(ride.depart.zone), arrive = it.arrive.withZoneSameInstant(ride.arrive.zone), fare = it.fare, url = it.url) }
+        val buses = listed(from, to, ride.depart.toLocalDate(), adults)
+        // Only its ID tells where a moved bus went. The next one to leave from the same stop may be another bus.
+        val known = buses.map { it.first }.find { it.id.isNotEmpty() && it.id == ride.id }
+        val now = known ?: ride
+        fun Leg.off() = Duration.between(arrive, now.arrive).abs()
+        val same = buses.filter { (bus) -> bus.from == now.from && bus.to == now.to && bus.depart.toInstant() == now.depart.toInstant() && bus.off() <= MOST_OFF }
+        val nearest = same.minOfOrNull { it.first.off() }
+        return same.filter { (bus, forSale) -> forSale && bus.off() == nearest }.map { it.first }.minByOrNull { it.fare }?.let {
+            ride.copy(depart = it.depart.withZoneSameInstant(ride.depart.zone), arrive = it.arrive.withZoneSameInstant(ride.arrive.zone), fare = it.fare, url = it.url, id = (known ?: it).id)
+        }
     }
 
     private fun position(c: JsonObject): Pair<Double, Double> {
@@ -167,7 +171,7 @@ class FlixBus(private val http: Http) : GroundSource {
 
     private companion object {
         const val API = "https://global.api.flixbus.com"
-        val MOST_MOVED: Duration = Duration.ofMinutes(30) // anything further away is rather another bus
+        val MOST_OFF: Duration = Duration.ofMinutes(30) // if it arrives even later or earlier, it's rather another bus
     }
 }
 

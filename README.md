@@ -108,8 +108,8 @@ are. Only the next trip has a picture, the others are short rows. A trip leaves 
 
 **Moved buses and flights:** if the bus or a flight of a saved trip has a new time, the app says so and shows the trip with that time. It also says
 if you'd probably miss what comes next, because less than an hour is left for a flight or less than 15 minutes for a bus or train. It finds a flight by its number,
-as long as it's still on the same day. FlixBus gives no numbers, so there it's the nearest bus between the same stops within half an hour,
-and only if the old one is gone from the list. New times of trains aren't noticed.
+as long as it's still on the same day, and a bus by the ID that FlixBus gives each ride. If that ID is gone and no other bus leaves the
+same stop at the same time, the app says that the bus isn't for sale any more. New times of trains aren't noticed.
 
 **Price messages for a trip:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
 then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than

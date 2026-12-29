@@ -226,20 +226,35 @@ class OtherSourcesTest {
         assertTrue("rideDate=05.02.2027" in leg.url)
     }
 
+    private fun ride(start: String, price: Double, status: String = "available", to: String = "s2", end: String = "21:00", id: String? = null) =
+        """{"status":"$status",${if (id != null) "\"uid\":\"$id\"," else ""}"departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
+            "arrival":{"date":"2027-02-05T$end:00+01:00","station_id":"$to"},"legs":[{}]${if (status == "available") ""","price":{"total":$price}""" else ""}}"""
+
+    private suspend fun saved(id: String?) = FlixBus(http { _, _ -> 200 to day(ride("17:05", 15.0, id = id)) }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single()
+
     @Test
     fun `a bus from an earlier search is found again by its stops and times`() = runBlocking {
-        fun ride(start: String, price: Double, status: String = "available", to: String = "s2", end: String = "21:00") = """{"status":"$status","departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
-            "arrival":{"date":"2027-02-05T$end:00+01:00","station_id":"$to"},"legs":[{}]${if (status == "available") ""","price":{"total":$price}""" else ""}}"""
-        suspend fun before() = FlixBus(http { _, _ -> 200 to day(ride("17:05", 15.0)) }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single()
-        suspend fun again(vararg rides: String): Leg? = FlixBus(http { _, _ -> 200 to day(*rides) }).again(before(), 2)?.also { assertEquals(before().copy(fare = it.fare), it) }
-        suspend fun moved(vararg rides: String) = FlixBus(http { _, _ -> 200 to day(*rides) }).again(before(), 2)?.let { "${it.depart.toLocalTime()} ${it.fare}" }
-        assertEquals(19.0, again(ride("12:00", 9.0), ride("17:05", 8.0, to = "s3"), ride("17:05", 19.0))?.fare)
+        suspend fun again(vararg rides: String): Leg? = FlixBus(http { _, _ -> 200 to day(*rides) }).again(saved(null), 2)
+        assertEquals(saved(null).copy(fare = 19.0), again(ride("12:00", 9.0), ride("17:05", 8.0, to = "s3"), ride("17:05", 19.0)))
         assertNull(again(ride("17:05", 19.0, "full"), ride("17:10", 19.0)))
-        // One that was moved isn't listed at its old time any more. The nearest one within half an hour is it.
-        assertEquals("17:20 9.0", moved(ride("16:40", 7.0), ride("17:20", 9.0), ride("18:00", 8.0)))
-        assertEquals("17:05 9.0", moved(ride("17:05", 9.0, end = "21:15"), ride("17:10", 8.0)))
-        assertNull(moved(ride("17:20", 9.0, "full"), ride("17:45", 8.0, to = "s3"), ride("18:00", 8.0)))
+        // Its ID is learned, to know it by when it's moved.
+        assertEquals(saved(null).copy(fare = 19.0, id = "a"), again(ride("17:05", 19.0, id = "a")))
+        // It may take a bit longer by now, but another one that leaves soon after isn't it.
+        assertEquals("21:15 9.0", again(ride("17:05", 9.0, end = "21:15"), ride("17:05", 7.0, end = "21:20"), ride("17:10", 8.0))?.let { "${it.arrive.toLocalTime()} ${it.fare}" })
+        assertNull(again(ride("17:05", 9.0, end = "21:31"), ride("17:10", 8.0, id = "a")))
         assertNull(FlixBus(http { _, _ -> error("not asked") }).again(Leg(Mode.BUS, "a", "b", START.atStartOfDay(ZAG.zone), START.atTime(5, 0).atZone(ZAG.zone), 9.0), 2))
+    }
+
+    @Test
+    fun `a moved bus is known by its ID, not by leaving at almost the same time`() = runBlocking {
+        suspend fun again(vararg rides: String) = FlixBus(http { _, _ -> 200 to day(*rides) }).again(saved("a"), 2)?.let { "${it.depart.toLocalTime()}-${it.arrive.toLocalTime()} ${it.fare} ${it.id}" }
+        assertEquals("19:00-22:55 9.0 a", again(ride("17:05", 5.0, id = "b"), ride("17:10", 7.0, id = "c"), ride("19:00", 9.0, end = "22:55", id = "a")))
+        assertNull(again(ride("17:05", 5.0, id = "b"), ride("17:10", 9.0, "full", id = "a")))
+        assertNull(again(ride("17:00", 5.0, id = "b"), ride("17:10", 7.0, id = "c")))
+        // Two that run together are the same to you, so the cheaper one counts, but it's still known by its own ID.
+        assertEquals("17:05-21:00 5.0 a", again(ride("17:05", 9.0, id = "a"), ride("17:05", 5.0, id = "b")))
+        // One that runs in its place takes over.
+        assertEquals("17:05-21:00 5.0 b", again(ride("17:05", 5.0, id = "b")))
     }
 
     private fun day(vararg rides: String) = """{"stations":{"s1":{"name":"Zagreb"},"s2":{"name":"Budapest Kelenföld"},"s3":{"name":"Budapest Népliget"}},

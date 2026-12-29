@@ -62,14 +62,16 @@ class Rechecker(
 }
 
 /** This leg with the price, the times and the flight numbers that it's sold with [now]. */
-private fun Leg.soldAs(now: Leg): Leg = numbered(now.segments).run {
+private fun Leg.soldAs(now: Leg): Leg = numbered(now).run {
     copy(depart = now.depart, arrive = now.arrive, fare = now.fare, url = now.url, segments = segments.zip(now.segments) { a, b -> a.copy(depart = b.depart, arrive = b.arrive) })
 }
 
-/** The trip with the flight numbers that a [later] check of it has found out, because only they tell where a flight went when it's moved. */
-fun Trip.numbered(later: Trip): Trip = copy(legs = legs.zip(later.legs) { leg, other -> leg.numbered(other.segments) })
+/** The trip with the flight numbers and the IDs of buses that a [later] check of it has found out, because only they tell where one went when it's moved. */
+fun Trip.numbered(later: Trip): Trip = copy(legs = legs.zip(later.legs) { leg, other -> leg.numbered(other) })
 
-private fun Leg.numbered(by: List<Segment>): Leg {
+private fun Leg.numbered(later: Leg): Leg {
+    if (mode == Mode.BUS) return copy(id = later.id.ifEmpty { id })
+    val by = later.segments
     if (mode != Mode.FLIGHT || segments.size != by.size || segments.none { it.number.isEmpty() }) return this
     val known = segments.zip(by) { a, b -> if (a.number.isEmpty()) a.copy(number = b.number) else a }
     return copy(

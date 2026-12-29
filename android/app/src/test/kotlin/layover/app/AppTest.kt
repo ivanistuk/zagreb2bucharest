@@ -579,10 +579,13 @@ class SavedTripTest {
     }
 
     @Test
-    fun `a saved trip learns the numbers of its flights`() {
+    fun `a saved trip learns the numbers of its flights and the IDs of its buses`() {
         val named = TO_BANEASA.copy(number = "W43292", segments = TO_BANEASA.segments.map { it.copy(number = "W43292") })
-        val after = saved.with(Recheck(trip.copy(legs = listOf(bus, transfer, named)), time), time)
+        val after = saved.with(Recheck(trip.copy(legs = listOf(bus.copy(fare = 52.0, id = "a"), transfer, named)), time), time)
         assertEquals("W43292" to saved.key, after.first.legs.last().number to after.key)
+        assertEquals(bus.copy(id = "a"), after.first.legs.first())
+        // One that's missing for a while keeps it.
+        assertEquals(after.first, after.with(Recheck(after.trip.copy(legs = listOf(bus, transfer, named)), time, bus), time).first)
     }
 
     @Test

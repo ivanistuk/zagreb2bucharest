@@ -63,6 +63,8 @@ data class Leg(
     val tickets: List<Leg> = emptyList(),
     /** The same flights in one booking, if a price for that is known. */
     val together: Offer? = null,
+    /** What FlixBus knows a bus by, between these stops. It tells where the bus went if it's moved. */
+    val id: String = "",
 ) {
     val duration: Duration get() = Duration.between(depart, arrive)
 
