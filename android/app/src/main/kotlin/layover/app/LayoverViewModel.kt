@@ -2,6 +2,7 @@ package layover.app
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -129,6 +130,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         closePeriod()
         closer = emptyMap()
         looks = emptyList()
+        counted.clear()
         searchCount++
         run(query)
     }
@@ -337,16 +339,21 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     /** The saved trip that is the same as the [open] one. */
     fun savedAs(open: OpenTrip): SavedTrip? = (open.from?.key ?: open.trip.savedKey(settings.form.cabinBag)).let { key -> savedTrips.find { it.key == key } }
 
+    /** The [trip] with how many seats are left at the price of its flights, if they've been counted. */
+    fun counted(trip: Trip): Trip = counted[trip] ?: trip
+
+    /** Counts the seats of some [trips] from a search, one trip after the other, so that the first ones on screen come first. That takes a few seconds for each. */
+    suspend fun countSeats(trips: List<Trip>, checked: ClosedRange<Instant>?) = trips.forEach { withSeats(OpenTrip(it, checked)) }
+
     /** The open trip with how many seats are left at the price of its flights. That takes a few seconds the first time. */
     suspend fun withSeats(open: OpenTrip): Trip {
         val left = open.trip.depart.toInstant() <= Instant.now()
         if (left || open.from?.missing != null) return open.trip
         val cabinBag = open.from?.cabinBag ?: settings.form.cabinBag
-        return withContext(Dispatchers.Default) { shared.rechecker.withSeats(open.trip, cabinBag, since = open.checked?.start ?: Instant.EPOCH) }.also { counted = it }
+        return withContext(Dispatchers.Default) { shared.rechecker.withSeats(open.trip, cabinBag, since = open.checked?.start ?: Instant.EPOCH) }.also { counted[open.trip] = it }
     }
 
-    /** The last trip that the seats were counted for. */
-    private var counted: Trip? = null
+    private val counted = mutableStateMapOf<Trip, Trip>()
 
     /** Saves the open trip, or removes it from the saved ones. */
     fun toggleSaved() {
@@ -355,7 +362,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         opened = open // with its newest price, which goes from the list with it
         // One that was only just removed comes back with the price it was first saved with.
         if (same != null) trips.remove(same.key)
-        else trips.add(open.from ?: SavedTrip(settings.form.route, counted?.takeIf { it.key() == open.trip.key() } ?: open.trip, settings.form.cabinBag, Instant.now(), open.checked?.start))
+        else trips.add(open.from ?: SavedTrip(settings.form.route, counted(open.trip), settings.form.cabinBag, Instant.now(), open.checked?.start))
     }
 
     /** Whether to send a message when the price of the open trip, which is a saved one, changes. */

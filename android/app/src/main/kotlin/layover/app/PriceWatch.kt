@@ -29,9 +29,10 @@ class PriceWatch : JobService() {
     private val scope = MainScope()
 
     override fun onStartJob(params: JobParameters): Boolean {
+        val shared = Shared.of(this)
+        shared.checkStarted()
         val messages = Messages(this)
         if (!messages.allowed) return false
-        val shared = Shared.of(this)
         scope.launch {
             val settings = shared.store.load()
             shared.trips.watch(settings.wizzClub, Instant.now(), messages::send)

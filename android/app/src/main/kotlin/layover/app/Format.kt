@@ -342,13 +342,13 @@ fun Seats.text(): String = "Only ${if (left == 1) "1 seat" else "$left seats"} l
 /** "about €6 more each", or null if that isn't known. */
 fun Seats.moreText(adults: Int): String? = more?.let { "about ${euros(it)} more" + if (adults > 1) " each" else "" }
 
-/** "Only 2 seats left at this price, then about €6 more each", or ", so it's about €8 more each" if that's fewer than you need. */
-fun Seats.fullText(adults: Int): String {
+/** What comes after the last seats: "Then about €6 more each", or "So it's about €8 more each" if there are fewer than you need. Null if there's nothing to say. */
+fun Seats.thenText(adults: Int): String? {
     val price = moreText(adults)
-    return text() + when {
-        left < adults -> if (price != null) ", so it's $price" else ", not enough for $adults"
-        price != null -> ", then $price"
-        else -> ""
+    return when {
+        left < adults -> if (price != null) "So it's $price" else "Not enough for $adults"
+        price != null -> "Then $price"
+        else -> null
     }
 }
 

@@ -106,11 +106,20 @@ class Store(context: Context) {
         emptyList()
     }
 
+    fun loadRounds(): Rounds = try {
+        prefs.getString(ROUNDS, null)?.let { json.decodeFromString<Rounds>(it) } ?: Rounds()
+    } catch (_: SerializationException) {
+        Rounds()
+    }
+
+    fun saveRounds(rounds: Rounds) = prefs.edit { putString(ROUNDS, json.encodeToString(rounds)) }
+
     fun saveSearches(searches: List<SeenSearch>) = prefs.edit { putString(SEARCHES, json.encodeToString(searches)) }
 
     private companion object {
         const val KEY = "settings"
         const val TRIPS = "trips"
         const val SEARCHES = "searches"
+        const val ROUNDS = "rounds"
     }
 }

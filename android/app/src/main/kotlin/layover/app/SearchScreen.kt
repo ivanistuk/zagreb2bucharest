@@ -334,7 +334,8 @@ private const val FEW_SAVED = 3
 private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Instant, picture: Boolean, route: Boolean, onClick: () -> Unit) {
     val trip = saved.trip
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val news = trip.leftText(now)?.let(::listOf) ?: listOfNotNull(saved.news(club), trip.scarcest?.seats?.text().takeIf { saved.missing == null })
+    val news = trip.leftText(now)?.let { listOf(News(it)) } ?: saved.news(club)
+    val seats = trip.scarcest?.seats?.takeIf { saved.missing == null && !saved.hasLeft(now) }
     val prices = saved.history()
     if (!picture) return Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -344,7 +345,8 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
             Text(trip.whenText(), style = MaterialTheme.typography.titleMedium)
             if (route) Text(saved.route, style = MaterialTheme.typography.bodyMedium)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
-            news.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            news.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = it.color) }
+            if (seats != null) SeatsLeft(seats)
         }
         if (watched) Bell(muted)
         if (saved.missing == null) Column(horizontalAlignment = Alignment.End) {
@@ -364,7 +366,8 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
                 if (watched) Bell(muted)
             }
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
-            news.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            news.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = it.color) }
+            if (seats != null) SeatsLeft(seats)
         }
     }
 }

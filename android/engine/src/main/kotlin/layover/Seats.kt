@@ -1,5 +1,6 @@
 package layover
 
+import kotlin.math.abs
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -24,7 +25,10 @@ val Trip.scarcest: Leg? get() = priced.filter { it.seats != null }.minByOrNull {
  */
 internal class SeatFinder(private val flights: FlightSource) {
 
-    /** Null if there are plenty, or if Kiwi doesn't sell the flight. That takes two or three searches, and up to three more if there are few. */
+    /**
+     * Null if there are plenty, or if Kiwi doesn't sell the flight at that price. Mostly that takes a single search, and up to five more if there are few.
+     * It's worth asking little, because Kiwi refuses some searches when there are more than about 40 in a minute.
+     */
     suspend fun find(flight: Leg, adults: Int, q: Query): Seats? = coroutineScope {
         suspend fun prices(people: Iterable<Int>): Map<Int, Double?> =
             people.distinct().map { n -> async { n to flights.together(flight, q.copy(adults = n))?.fare } }.awaitAll().toMap()
@@ -39,8 +43,14 @@ internal class SeatFinder(private val flights: FlightSource) {
         // Ryanair's own fare is the one for a single person, so there may not even be enough seats for all of you.
         val own = if (RYANAIR in flight.url) 1 else adults
         val most = minOf(adults + MORE, MOST_PEOPLE)
-        val ends = prices(listOf(own, adults, most))
+        // What Kiwi should ask for [own] people, going by the price that you see.
+        val shown = if (RYANAIR in flight.url) flight.fare / adults * own * KIWI_FEE else flight.fare
+        val group = prices(listOf(most))
+        if (group.over(most, shown, own) == 0.0) return@coroutineScope null
+        val ends = group + prices(listOf(own, adults).filter { it != most })
         val lowest = ends[own] ?: return@coroutineScope null
+        // One of the two sites is behind, so it's not the seats at your price that would be counted.
+        if (abs(lowest - shown) > maxOf(SAME_PRICE * own, shown * .05)) return@coroutineScope null
         // The seats are to be had at the airline's own price.
         val fee = if (RYANAIR in flight.url || flight.fromKiwi) KIWI_FEE else 1.0
         val yours = ends.over(adults, lowest, own)
@@ -60,6 +70,7 @@ internal class SeatFinder(private val flights: FlightSource) {
 
     private companion object {
         const val RYANAIR = "www.ryanair.com"
+        const val SAME_PRICE = 3.0 // euros for each person, because what Kiwi adds to a price varies
         const val MORE = 4 // people to ask for on top, so it's few if there are fewer seats than that left for others
         const val MOST_PEOPLE = 9 // in one booking
     }

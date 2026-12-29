@@ -57,9 +57,11 @@ data class SavedTrip(
     /** How the price has moved since it was saved, the oldest first. */
     fun history(): List<Price> = prices.ifEmpty { listOfNotNull(first.at(savedAt), checked?.takeIf { it > savedAt && missing == null }?.let(trip::at)) }
 
-    /** "Was €111 when you saved it", "The bus at 07:30 isn't for sale any more" or "The flight at 11:05 now leaves at 11:20". Null when nothing has changed. */
-    fun news(club: Boolean): String? = missing?.missingText()
-        ?: (trip.movesSince(first) + listOfNotNull(first.priceText(club).takeIf { it != trip.priceText(club) }?.let { "Was $it when you saved it" })).joinToString(". ").ifEmpty { null }
+    /** "The bus at 07:30 isn't for sale any more", or "The flight at 11:05 now leaves at 11:20" and "Was €111 when you saved it". Empty when nothing has changed. */
+    fun news(club: Boolean): List<News> = missing?.let { listOf(News(it.missingText())) } ?: listOfNotNull(
+        trip.movesSince(first).joinToString(". ").takeIf { it.isNotEmpty() }?.let { News(it) },
+        first.priceText(club).takeIf { it != trip.priceText(club) }?.let { News("Was $it when you saved it", good = trip.price(club) < first.price(club)) },
+    )
 
     /** What to tell about it when it was as [before] at the last check, the most important first: "€79 now, was €90". Empty if there's nothing new. */
     fun newsSince(before: SavedTrip, club: Boolean): List<String> {
@@ -74,6 +76,9 @@ data class SavedTrip(
         return trip.movesSince(seen) + listOfNotNull(price, few?.seats?.text(), few?.afterSeats(trip.adults))
     }
 }
+
+/** What has changed on a trip, which can be [good] or not. */
+data class News(val text: String, val good: Boolean = false)
 
 /** What a message about seats goes on with: "The flight at 11:05 then costs about €6 more each", or which one it's about if that isn't known. */
 private fun Leg.afterSeats(adults: Int): String {
@@ -168,8 +173,8 @@ fun Leg.missingText(): String = "T${name().drop(1)} ${if (several) "aren't" else
 fun SavedTrip.about(): String = listOfNotNull(route, trip.depart.day(), missing?.name()).joinToString()
 
 /** "€12 more than when you saved it on 28 Dec", or null when the price is the same. [now] is the same trip at a newer price. */
-fun SavedTrip.difference(now: Trip, club: Boolean, zone: ZoneId = ZoneId.systemDefault()): String? {
+fun SavedTrip.difference(now: Trip, club: Boolean, zone: ZoneId = ZoneId.systemDefault()): News? {
     val more = euroCount(now.price(club)) - euroCount(first.price(club))
     if (more == 0) return null
-    return "${euros(abs(more).toDouble())} ${if (more > 0) "more" else "less"} than when you saved it on ${savedAt.atZone(zone).toLocalDate().dayAndMonth()}"
+    return News("${euros(abs(more).toDouble())} ${if (more > 0) "more" else "less"} than when you saved it on ${savedAt.atZone(zone).toLocalDate().dayAndMonth()}", good = more < 0)
 }

@@ -39,9 +39,10 @@ asks for the price of any other one that Kiwi names. The fare is for one adult, 
 price, two people pay more than the price in the list. The trip's screen then says so.
 
 **Seats left:** the app says "Only 2 seats left at this price" when there are few, and for flights about how much more the next ones
-cost. FlixBus sends that number itself, so buses have it in the list too. For flights, the app finds it out when you open a trip
-or when it checks a saved one: it asks Kiwi for up to four more people than you are and looks where the price per person goes up.
-That takes a few seconds. No number means that there are enough seats, or that Kiwi didn't answer.
+cost. FlixBus sends that number itself. For flights, the app finds it out for the first three trips of each group in the list once the search
+is done, when you open a trip and when it checks a saved one: it asks Kiwi for four more people than you are, and if they'd pay more
+per person, for the numbers in between. That takes a few seconds, or longer right after a search, because Kiwi refuses some questions when there are more
+than about 40 in a minute. No number means that there are enough seats, that Kiwi didn't answer, or that its price is too far from the one you see.
 
 **Trains** have real times, but most have no price, so the app guesses one and writes "about".
 
@@ -145,7 +146,8 @@ asks the sites as much, so keep it to one or two. It doesn't run while the app i
 
 **When messages come:** from 22:00 to 8:00, they make no sound. Android decides when
 the check runs. It can be late or left out, especially with a low battery or on phones that limit apps in the background, so
-don't rely on it for a price you'd hate to miss. If you force-stop the app, the checks go on once you open it again.
+don't rely on it for a price you'd hate to miss. If the app was closed for more than 12 hours without a check, it says so below "Tell me about
+changes", with a button to exempt it from battery saving. If you force-stop the app, the checks go on once you open it again.
 
 **Age of the prices:** the app shows prices again for up to 6 hours without asking the sites, and says when they were checked.
 "Refresh" checks all of them again, or only those of a weekend if you've opened one. If a site doesn't answer, the

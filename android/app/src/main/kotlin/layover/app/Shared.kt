@@ -1,7 +1,13 @@
 package layover.app
 
 import android.content.Context
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -20,6 +26,7 @@ import layover.Transitous
 class Shared private constructor(app: Context) {
     val store = Store(app)
     private val plan: (Boolean) -> Unit = { watch -> PriceWatch.schedule(app, watch) }
+    private val isExempt = { app.isExempt }
     val cache = DiskCache(File(app.cacheDir, "answers"))
     private val http = Http(cache)
     val flixbus = FlixBus(http)
@@ -49,11 +56,17 @@ class Shared private constructor(app: Context) {
         },
     ) { query -> withContext(Dispatchers.Default) { planner.search(query) } }
 
+    /** Tells whether the phone holds the checks back while the app is closed. */
+    var rounds by mutableStateOf(store.loadRounds())
+        private set
+
     /** Whether the app is on screen. */
     var onScreen = false
         set(on) {
             field = on
             if (on) away?.cancel()
+            val now = Instant.now()
+            keep(if (on) rounds.opened(now, now - Duration.ofMillis(SystemClock.elapsedRealtime()), watching, isExempt()) else rounds.closed(now))
         }
     private var away: Job? = null
 
@@ -62,7 +75,18 @@ class Shared private constructor(app: Context) {
         schedule()
     }
 
-    private fun schedule() = plan(trips.all.any { it.watched } || searches.all.any { it.watched })
+    private val watching: Boolean get() = trips.all.any { it.watched } || searches.all.any { it.watched }
+
+    private fun schedule() = plan(watching)
+
+    /** Android has started the check. */
+    fun checkStarted() = keep(rounds.ran(Instant.now()))
+
+    private fun keep(now: Rounds) {
+        if (now == rounds) return
+        rounds = now
+        store.saveRounds(now)
+    }
 
     /** Does this [search] only as long as the app isn't on screen, as two searches at once would be too much for Kiwi. */
     suspend fun whileAway(search: suspend () -> Unit) = coroutineScope {

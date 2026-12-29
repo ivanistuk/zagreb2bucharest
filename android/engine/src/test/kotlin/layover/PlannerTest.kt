@@ -874,7 +874,7 @@ class RecheckTest {
         val finder = Rechecker(FakeGround(emptyList()), few, FakeFares()) { FRIDAY.minusDays(10) }
         val counted = finder.withSeats(trip(bus.copy(seats = Seats(4)), transfer, tickets), false, since)
         assertEquals(trip(bus.copy(seats = Seats(4)), transfer, tickets.copy(tickets = listOf(there.copy(seats = Seats(3, 10.0)), onward))), counted)
-        val alone = direct.copy(carrier = "Ryanair")
+        val alone = direct.copy(carrier = "Ryanair", fare = 40.0)
         assertEquals(trip(alone.copy(seats = Seats(3, 10.0))), finder.withSeats(trip(alone), false, since))
     }
 
@@ -1105,9 +1105,14 @@ class SeatsTest {
 
     private val ryanair = flight(FRIDAY, "10:00", "12:00", 40.0, "Ryanair").copy(url = "https://www.ryanair.com/x")
     private val wizz = flight(FRIDAY, "10:00", "12:00", 40.0, "Wizz Air").copy(url = "https://www.kiwi.com/x")
-    /** The seats that are left and how much more the next ones cost at the airline itself, so without Kiwi's fee. */
-    private suspend fun left(kiwi: Kiwi, adults: Int, flight: Leg = ryanair): String? =
-        SeatFinder(kiwi).find(flight, adults, Query(ZAGREB, BUCHAREST, FRIDAY, FRIDAY, adults))?.let { "${it.left} ${it.more?.roundToInt()}" }
+    /**
+     * The seats that are left and how much more the next ones cost at the airline itself, so without Kiwi's fee. The flight costs [fare]
+     * for all of you, or as much as Kiwi says. Ryanair names the price for one person.
+     */
+    private suspend fun left(kiwi: Kiwi, adults: Int, flight: Leg = ryanair, fare: Double? = null): String? {
+        val price = fare ?: if (flight.carrier == "Ryanair") kiwi.totals.firstOrNull()?.let { it / KIWI_FEE * adults } else kiwi.totals.getOrNull(adults - 1)
+        return SeatFinder(kiwi).find(flight.copy(fare = price ?: 40.0), adults, Query(ZAGREB, BUCHAREST, FRIDAY, FRIDAY, adults))?.let { "${it.left} ${it.more?.roundToInt()}" }
+    }
 
     @Test
     fun `the price per person goes up when a group is too large for the seats that are left`() = runTest {
@@ -1122,17 +1127,35 @@ class SeatsTest {
     }
 
     @Test
-    fun `plenty of seats take two or three questions`() = runTest {
+    fun `plenty of seats take a single question`() = runTest {
         val plenty = Kiwi(*Array(9) { 40.0 * (it + 1) })
         assertNull(left(plenty, 2))
-        assertEquals(listOf(1, 2, 6), plenty.asked.sorted())
+        assertEquals(listOf(6), plenty.asked)
         plenty.asked.clear()
         assertNull(left(plenty, 2, wizz))
-        assertEquals(listOf(2, 6), plenty.asked.sorted())
+        assertEquals(listOf(6), plenty.asked)
         plenty.asked.clear()
         // Nobody can book for more than nine.
         assertNull(left(plenty, 9))
-        assertEquals(listOf(1, 9), plenty.asked.sorted())
+        assertEquals(listOf(9), plenty.asked)
+        plenty.asked.clear()
+        // Of few seats, every number of people is asked for once.
+        val few = Kiwi(23.0, 47.0, 89.0, 119.0, 149.0, 180.0)
+        left(few, 2)
+        assertEquals((1..6).toList(), few.asked.sorted())
+    }
+
+    @Test
+    fun `seats at another price than yours aren't counted`() = runTest {
+        // Kiwi still sells the last two for €21.75, but Ryanair already asks €27.35, for which there are plenty.
+        val behind = Kiwi(23.0, 47.0, 89.0, 119.0, 149.0, 180.0)
+        assertNull(left(behind, 2, fare = 54.70))
+        assertEquals("2 6", left(behind, 2, fare = 43.50))
+        // The next price goes up, too, but that says nothing about yours.
+        assertNull(left(Kiwi(23.0, 47.0, 89.0, 119.0, 149.0, 240.0), 2, fare = 54.70))
+        // Kiwi doesn't have the lowest price any more.
+        assertNull(left(Kiwi(39.0, 78.0, 147.0, 196.0, 245.0, 294.0), 2, fare = 43.50))
+        assertNull(left(Kiwi(39.0, 94.0, 142.0, 190.0, 237.0, 284.0), 2, wizz, fare = 78.0))
     }
 
     @Test

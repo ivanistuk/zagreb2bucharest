@@ -559,30 +559,31 @@ class SavedTripTest {
 
     @Test
     fun `a saved trip says how its price has changed`() {
-        fun texts(fare: Double) = saved.copy(trip = priced(fare)).let { it.news(false) to it.difference(it.trip, false, ZoneId.of("Europe/Zagreb"))?.plain() }
-        assertEquals("Was €114 when you saved it" to "€12 more than when you saved it on 28 Dec", texts(52.0))
-        assertEquals("Was €114 when you saved it" to "€5 less than when you saved it on 28 Dec", texts(35.0))
-        assertEquals(null to null, texts(40.2))
+        fun texts(fare: Double) = saved.copy(trip = priced(fare)).let { (it.news(false) + listOfNotNull(it.difference(it.trip, false, ZoneId.of("Europe/Zagreb")))).map { news -> news.text.plain() to news.good } }
+        assertEquals(listOf("Was €114 when you saved it" to false, "€12 more than when you saved it on 28 Dec" to false), texts(52.0))
+        // A lower price is good news.
+        assertEquals(listOf("Was €114 when you saved it" to true, "€5 less than when you saved it on 28 Dec" to true), texts(35.0))
+        assertEquals(emptyList(), texts(40.2))
         // With the club discount, both prices are lower.
-        assertEquals("€12 more than when you saved it on 28 Dec", saved.copy(first = priced(28.0)).difference(trip, true, ZoneId.of("Europe/Zagreb"))?.plain())
+        assertEquals("€12 more than when you saved it on 28 Dec", saved.copy(first = priced(28.0)).difference(trip, true, ZoneId.of("Europe/Zagreb"))?.text?.plain())
     }
 
     @Test
     fun `a saved trip says what isn't for sale any more`() {
-        fun news(leg: Leg) = saved.with(Recheck(priced(52.0), null, leg), time.plusSeconds(60)).also { assertEquals(time.plusSeconds(60), it.checked) }.news(false)
+        fun news(leg: Leg) = saved.with(Recheck(priced(52.0), null, leg), time.plusSeconds(60)).also { assertEquals(time.plusSeconds(60), it.checked) }.news(false).single().text
         assertEquals("The bus at 07:30 isn't for sale any more", news(bus))
         assertEquals("The flight at 18:00 isn't for sale any more", news(TO_BANEASA))
         assertEquals("The flights at 18:40 aren't for sale any more", news(VIA_BERGAMO))
-        assertNull(saved.copy(missing = bus).with(Recheck(trip, time), time).news(false))
+        assertEquals(emptyList(), saved.copy(missing = bus).with(Recheck(trip, time), time).news(false))
     }
 
     @Test
     fun `a saved trip says what was moved and what you'd miss because of that`() {
-        fun news(vararg legs: Leg) = saved.with(Recheck(trip.copy(legs = legs.toList()), time), time).news(false)?.plain()
+        fun news(vararg legs: Leg) = saved.with(Recheck(trip.copy(legs = legs.toList()), time), time).news(false).map { it.text.plain() }.ifEmpty { null }?.joinToString(" | ")
         fun moved(ride: Leg, depart: ZonedDateTime = ride.depart, arrive: ZonedDateTime = ride.arrive) = ride.copy(depart = depart, arrive = arrive, segments = ride.segments.map { it.copy(depart = depart, arrive = arrive) })
         val later = moved(TO_BANEASA, at(2, 18, 25), at(2, 20, 25))
         assertEquals("The flight at 18:00 now leaves at 18:25", news(bus, transfer, later))
-        assertEquals("The bus at 07:30 now leaves at 07:20. The flight at 18:00 now leaves at 18:25. Was €114 when you saved it", news(moved(bus, at(2, 7, 20)).copy(fare = 52.0), transfer, later))
+        assertEquals("The bus at 07:30 now leaves at 07:20. The flight at 18:00 now leaves at 18:25 | Was €114 when you saved it", news(moved(bus, at(2, 7, 20)).copy(fare = 52.0), transfer, later))
         assertEquals("The flight at 18:00 now leaves at Wed 3 Feb, 00:10", news(bus, transfer, moved(TO_BANEASA, at(3, 0, 10), at(3, 2, 10))))
         // A few minutes only matter when something leaves.
         assertNull(news(moved(bus, arrive = at(2, 12, 29)), transfer, TO_BANEASA))
@@ -701,12 +702,12 @@ class SavedTripTest {
     @Test
     fun `few seats at a price are named with what comes after them`() {
         assertEquals(listOf("Only 1 seat left at this price", "Only 2 seats left at this price"), listOf(Seats(1), Seats(2)).map { it.text() })
-        assertEquals("Only 2 seats left at this price, then about €6 more each", Seats(2, 6.3).fullText(2))
-        assertEquals("Only 2 seats left at this price, then about €6 more", Seats(2, 6.3).fullText(1))
-        assertEquals("Only 3 seats left at this price", Seats(3).fullText(2))
+        assertEquals("Then about €6 more each", Seats(2, 6.3).thenText(2))
+        assertEquals("Then about €6 more", Seats(2, 6.3).thenText(1))
+        assertNull(Seats(3).thenText(2))
         // Fewer than you need.
-        assertEquals("Only 1 seat left at this price, so it's about €8 more each", Seats(1, 8.0).fullText(2))
-        assertEquals("Only 1 seat left at this price, not enough for 2", Seats(1).fullText(2))
+        assertEquals("So it's about €8 more each", Seats(1, 8.0).thenText(2))
+        assertEquals("Not enough for 2", Seats(1).thenText(2))
     }
 
     @Test
@@ -748,6 +749,50 @@ class SavedTripTest {
 }
 
 /** Messages about saved trips. The price of the whole trip is the bus fare and €74. */
+class RoundsTest {
+    private val closed = Instant.parse("2027-01-10T20:00:00Z")
+    private fun after(hours: Long, minutes: Long = 0) = closed.plus(Duration.ofHours(hours)).plus(Duration.ofMinutes(minutes))
+
+    /** Closes the app, starts the check at these times and opens the app again. */
+    private fun Rounds.night(vararg runs: Instant, until: Instant, on: Instant = Instant.EPOCH, watching: Boolean = true, exempt: Boolean = false) =
+        runs.fold(closed(closed)) { all, run -> all.ran(run) }.opened(until, on, watching, exempt)
+
+    @Test
+    fun `checks that only start when the app is opened are held back`() {
+        assertEquals(Rounds(held = true), Rounds().night(until = after(12)))
+        assertEquals(Rounds(held = true), Rounds().night(after(13), until = after(13)))
+        // Once, before the phone began to do that.
+        assertEquals(Rounds(held = true), Rounds().night(after(0, 5), after(13), until = after(13)))
+        assertEquals(Rounds(held = true, exempt = true), Rounds(held = true).night(until = after(14), exempt = true))
+    }
+
+    @Test
+    fun `checks while the app is closed are a good sign`() {
+        assertEquals(Rounds(), Rounds(held = true).night(after(4), after(9), until = after(13)))
+        assertEquals(Rounds(), Rounds(held = true).night(after(4), after(9), after(13), until = after(13)))
+        // Of many runs, the last ones count.
+        assertEquals(Rounds(), Rounds().night(*(1L..20L).map { after(4 * it) }.toTypedArray(), until = after(81)))
+    }
+
+    @Test
+    fun `nothing is known after a short time, without anything to check or while the phone is off`() {
+        for (before in listOf(Rounds(), Rounds(held = true))) {
+            assertEquals(before, before.night(until = after(11, 59)))
+            assertEquals(before, before.night(after(0, 5), until = after(6)))
+            assertEquals(before, before.night(until = after(48), watching = false))
+            assertEquals(before, before.night(until = after(48), on = after(40)))
+        }
+        // Never closed so far, as after an update of the app.
+        assertEquals(Rounds(), Rounds().ran(closed).opened(after(20), Instant.EPOCH, watching = true, exempt = false))
+    }
+
+    @Test
+    fun `it survives saving`() {
+        val rounds = Rounds(closed, listOf(after(4)), held = true, exempt = true)
+        assertEquals(rounds, Json.decodeFromString<Rounds>(Json.encodeToString(rounds)))
+    }
+}
+
 class WatchTest {
     private val now = Instant.parse("2027-01-10T12:00:00Z")
     private val transfer = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15), at(2, 15, 39), 14.0)
@@ -811,7 +856,7 @@ class WatchTest {
         assertEquals(listOf("The bus at 07:30 now leaves at 07:40"), check(40))
         assertEquals(emptyList(), check(40))
         assertEquals(listOf("The bus at 07:40 now leaves at 07:35", "€124 now, was €114"), check(35, 50.0))
-        assertEquals("The bus at 07:30 now leaves at 07:35. Was €114 when you saved it", kept.single().news(false))
+        assertEquals(listOf("The bus at 07:30 now leaves at 07:35", "Was €114 when you saved it"), kept.single().news(false).map { it.text })
     }
 
     @Test

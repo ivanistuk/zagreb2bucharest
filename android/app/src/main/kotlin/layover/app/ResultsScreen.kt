@@ -1,6 +1,7 @@
 package layover.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,9 +36,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,8 +63,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import layover.Options
+import layover.Seats
 import layover.Step
 import layover.Trip
 import layover.rankTight
@@ -108,10 +113,15 @@ private fun WatchButton(model: LayoverViewModel, notes: SnackbarHostState) {
     val allowed = messagesAllowed()
     val watched = model.isWatched && allowed
     val unit = if (model.periods.size > 1) "a ${model.unit}" else "this ${model.unit}"
+    val held = heldBack()
     val change = messageSwitch(allowed, notes) { on ->
         model.watchSearch(on)
         notes.currentSnackbarData?.dismiss()
-        if (on) scope.launch { notes.showSnackbar("You get a message when $unit is at least €$WORTH_TELLING cheaper than when you last looked. The phone checks about once a day.", duration = SnackbarDuration.Long) }
+        if (on) scope.launch {
+            val then = if (held != null) "But your phone seems to hold the checks back." else "The phone checks about once a day."
+            val pressed = notes.showSnackbar("You get a message when $unit is at least €$WORTH_TELLING cheaper than when you last looked. $then", held?.short, duration = SnackbarDuration.Long)
+            if (pressed == SnackbarResult.ActionPerformed) held?.help()
+        }
     }
     IconButton(onClick = { change(!watched) }) {
         Icon(
@@ -145,6 +155,15 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, period: Period?, 
     val looking = model.lookingAt.takeIf { period == null }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val unit = model.unit
+
+    // The searches come first, because all of it at once would be too much for Kiwi.
+    val first = remember(groups) { groups.values.flatMap { it.take(COUNTED) } }
+    val ready = search.finished && model.lookingAt == null
+    LaunchedEffect(first, result.checked, ready) {
+        if (!ready) return@LaunchedEffect
+        delay(500) // the order changes while you move the slider
+        model.countSeats(first, result.checked)
+    }
 
     val direction = LocalLayoutDirection.current
     LazyColumn(
@@ -199,7 +218,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, period: Period?, 
             if (groups.size > 1 || nights > 0) part("nights $nights") {
                 GroupHeader(if (nights == 0) "Without a night on the way" else "With ${nights(nights)} on the way", "Lodging isn't in the price".takeIf { nights > 0 })
             }
-            trips(trips, "$nights") { trip -> TripCard(trip, club, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
+            trips(trips, "$nights") { trip -> TripCard(trip, club, model.counted(trip).scarcest?.seats, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
             // Those that another one beats don't need a picture.
             val others = rest[nights].orEmpty()
             if (others.isNotEmpty()) {
@@ -209,7 +228,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, period: Period?, 
         }
         if (tight.isNotEmpty()) {
             part("tight") { GroupHeader("Tight, but cheaper or quicker", "Less time than you asked for. If you miss a flight, you pay for a new one yourself.") }
-            trips(tight, "tight") { trip -> TripCard(trip, club) { model.open(trip, result.checked) } }
+            trips(tight, "tight") { trip -> TripCard(trip, club, model.counted(trip).scarcest?.seats) { model.open(trip, result.checked) } }
         }
         if ((result.trips + tight).any { it.byTrain }) part { TrainCredit() }
     }
@@ -221,6 +240,9 @@ private fun LazyListScope.trips(trips: List<Trip>, group: String, joined: Boolea
     val keys = trips.map { trip -> trip.key().let { key -> "$group $key ${same.merge(key, 1, Int::plus)}" } }
     itemsIndexed(trips, key = { i, _ -> keys[i] }) { i, trip -> Box(Modifier.padding(bottom = if (joined && i < trips.lastIndex) 0.dp else SPACE)) { card(trip) } }
 }
+
+/** How many trips of each group say how many seats are left without being opened. */
+private const val COUNTED = 3
 
 /** Between the parts of the list. */
 private val SPACE = 12.dp
@@ -282,20 +304,20 @@ private fun Modifier.toTheEdges() = layout { row, space ->
 }
 
 @Composable
-private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick: () -> Unit) {
+private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, others: String? = null, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         TripHead(trip) {
             Text(trip.priceText(club), style = MaterialTheme.typography.headlineLarge)
             Text(trip.travelTime.short() + if (trip.travelTime < trip.elapsed) " travelling" else "", style = MaterialTheme.typography.bodySmall, color = muted)
         }
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.animateContentSize().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { // the seats take a moment to find out
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
             trip.changeTexts().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
             trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
-            trip.scarcest?.let { Text(it.seats!!.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            if (seats != null) SeatsLeft(seats)
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             listOfNotNull(trip.permitText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }

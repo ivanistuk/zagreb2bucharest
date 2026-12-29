@@ -9,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -24,13 +25,17 @@ val Ink = Color(0xFF14143F)
 /** The bus's yellow, for what stands out. */
 val Lamp = Color(0xFFFFD75E)
 
-/** By day. The tertiary colour is for what needs care, such as little time to change. */
+/** A red that white can be read on, and that stands out by day and by night. */
+private val LastSeats = Color(0xFFD91E2E)
+
+/** By day. The tertiary colour is for what needs care, such as little time to change, and the error colour for the last seats. */
 private val Light = lightColorScheme(
     primary = Color(0xFF2E2F80), onPrimary = Color.White,
     primaryContainer = Lamp, onPrimaryContainer = Ink,
     secondary = Color(0xFF55568A), onSecondary = Color.White,
     secondaryContainer = Color(0xFFDDDDF6), onSecondaryContainer = Ink,
     tertiary = Color(0xFFA8301B), onTertiary = Color.White,
+    error = LastSeats, onError = Color.White,
     background = Color(0xFFEFEFFA), onBackground = Ink,
     surface = Color(0xFFEFEFFA), onSurface = Ink,
     surfaceVariant = Color(0xFFDEDEF0), onSurfaceVariant = Color(0xFF53547C),
@@ -47,6 +52,7 @@ private val Dark = darkColorScheme(
     secondary = Color(0xFFB9BAEA), onSecondary = Ink,
     secondaryContainer = Color(0xFF3D3E93), onSecondaryContainer = Color.White,
     tertiary = Color(0xFFFFB9A6), onTertiary = Color(0xFF3B0F04),
+    error = LastSeats, onError = Color.White,
     background = Ink, onBackground = Color.White,
     surface = Ink, onSurface = Color.White,
     surfaceVariant = Color(0xFF33347A), onSurfaceVariant = Color(0xFFCBCCF0),
@@ -55,6 +61,14 @@ private val Dark = darkColorScheme(
     outline = Color(0xFF8E8FCB), outlineVariant = Color(0xFF3F4090),
     inverseSurface = Color(0xFFF1F1FC), inverseOnSurface = Ink, inversePrimary = Color(0xFF2E2F80),
 )
+
+/** News that's good is green, and the rest has the colour for what needs care. */
+val News.color: Color
+    @Composable get() = when {
+        !good -> MaterialTheme.colorScheme.tertiary
+        MaterialTheme.colorScheme.onSurface.luminance() > .5f -> Color(0xFF8BE8C0)
+        else -> Color(0xFF0A5A38)
+    }
 
 /** One file holds all the weights. */
 @OptIn(ExperimentalTextApi::class)

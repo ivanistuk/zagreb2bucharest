@@ -65,7 +65,7 @@ import layover.WizzClub
 
 @Composable
 fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
-    var trip by remember(open.trip) { mutableStateOf(open.trip) }
+    var trip by remember(open.trip) { mutableStateOf(model.counted(open.trip)) }
     LaunchedEffect(open.trip) { trip = model.withSeats(open) }
     val club = model.settings.wizzClub
     val saved = model.savedAs(open)
@@ -101,11 +101,12 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(sides).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Head(trip, open, route, club)
                     val before = saved ?: open.from
-                    val news = trip.leftText(now)?.let(::listOf) ?: (
-                        listOfNotNull(open.from?.missing?.let { "${it.missingText()}. The price is from before." }) +
-                            listOfNotNull(before?.let { trip.movesSince(it.first) }?.takeIf { it.isNotEmpty() }?.joinToString(". ", postfix = "."), before?.difference(trip, club))
-                        )
-                    news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
+                    val news = trip.leftText(now)?.let { listOf(News(it)) } ?: listOfNotNull(
+                        open.from?.missing?.let { News("${it.missingText()}. The price is from before.") },
+                        before?.let { trip.movesSince(it.first) }?.takeIf { it.isNotEmpty() }?.let { News(it.joinToString(". ", postfix = ".")) },
+                        before?.difference(trip, club),
+                    )
+                    news.forEach { Text(it.text, style = MaterialTheme.typography.bodyMedium, color = it.color) }
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
                 }
             }
@@ -154,6 +155,11 @@ private fun WatchSwitch(watched: Boolean, notes: SnackbarHostState, onChange: (B
             "Checked daily: €$WORTH_TELLING up or down, few seats left, moved or sold out",
             watched && allowed, messageSwitch(allowed, notes, onChange),
         )
+        val held = heldBack()
+        if (watched && allowed && held != null) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Text(held.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+            TextButton(onClick = held.help, contentPadding = PaddingValues(0.dp)) { Text(held.button) }
+        }
     }
 }
 
@@ -335,7 +341,10 @@ private fun BothFlights(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                     Text(if (other != null) cents(other.fare) else leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
                 }
                 listOfNotNull(leg.togetherText(club, adults), leg.bagText(adults)?.replaceFirstChar { it.uppercase() }).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                leg.seats?.takeIf { ahead }?.let { Text(it.fullText(adults), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+                leg.seats?.takeIf { ahead }?.let { seats ->
+                    SeatsLeft(seats)
+                    seats.thenText(adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
                 if (ahead) Links(if (other != null) listOf(BookingLink("Kiwi", other.url, best = false)) else leg.links(adults))
             }
         }
@@ -382,7 +391,10 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
             Text((listOf(facts.joinToString(", ")) + listOfNotNull(first?.let { leg.wholeText() })).joinToString(". "), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
-            leg.seats?.takeIf { leg.depart.toInstant() > now }?.let { Text(it.fullText(adults), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = care) }
+            leg.seats?.takeIf { leg.depart.toInstant() > now }?.let { seats ->
+                SeatsLeft(seats, Modifier.padding(start = 30.dp))
+                seats.thenText(adults)?.let { Text(it, Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
+            }
         }
         if (leg.mode == Mode.TRAIN) Text(
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
