@@ -208,7 +208,9 @@ private fun Options(model: LayoverViewModel) {
                 Modifier.clickable(onClickLabel = if (open) "Hide them" else "Change them", role = Role.Button) { open = !open; tapped = true }.semantics { stateDescription = if (open) "Open" else "Closed" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Field("Options", model.settings.optionsTitle(), model.settings.optionsText(model.hasTrains), Modifier.weight(1f))
+                // What they are set to is right below when they're open.
+                if (open) Field(null, "Options", null, Modifier.weight(1f))
+                else Field("Options", model.settings.optionsTitle(), model.settings.optionsText(model.hasTrains), Modifier.weight(1f))
                 Icon(painterResource(R.drawable.ic_expand), contentDescription = null, Modifier.padding(end = 20.dp).rotate(turn))
             }
         }

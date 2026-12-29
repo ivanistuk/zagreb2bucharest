@@ -376,9 +376,9 @@ class Planner(
     /** What the best of the bookings that are worth [splitting] cost one by one, for [most] of them. */
     private suspend fun tickets(trips: List<Trip>, q: Query, most: Int, splitting: (Leg) -> Boolean): Map<Leg, Leg> {
         fun Trip.offer() = legs.find(splitting)
-        // Without Kiwi's fee, and with the club discount that only counts on Wizz Air's site.
+        // Without Kiwi's fees, and with the club discount that only counts on Wizz Air's site.
         fun Trip.atBest() = price(false) - MOST_FEE * q.adults -
-            if (offer()!!.segments.any { it.carrier.startsWith("Wizz Air") }) WizzClub.DISCOUNT * minOf(q.adults, WizzClub.PEOPLE) else 0.0
+            if (offer()!!.segments.any { it.carrier.startsWith("Wizz Air") }) offer()!!.fare * (1 - 1 / KIWI_FEE) + WizzClub.DISCOUNT * minOf(q.adults, WizzClub.PEOPLE) else 0.0
         val chances = trips.filter { it.offer() != null }.filter { t ->
             trips.none { it !== t && it.nights == t.nights && it.price(true) <= t.atBest() && it.travelTime <= t.travelTime }
         }.sortedBy { it.atBest() + q.valuePerHour * it.travelTime.toMinutes() / 60.0 }.mapNotNull { it.offer() }.distinct().take(most)
@@ -400,7 +400,7 @@ class Planner(
     /** Adds what Kiwi asks for the flights of the best trips, for [most] of them, where its own searches didn't list them. */
     private suspend fun withOffers(trips: List<Trip>, q: Query, most: Int): List<Trip> {
         val offers = trips.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub = false) }.flatMap { it.legs }
-            .filter { it.tickets.isNotEmpty() && it.together == null }.distinct().sortedBy { it.fare }.take(most)
+            .filter { it.tickets.isNotEmpty() && it.together == null }.distinct().sortedBy { it.ownFare }.take(most)
             .associateWith { leg -> try { flights.together(leg, q) } catch (_: SourceException) { null } }
         return trips.map { trip -> trip.copy(legs = trip.legs.map { leg -> offers[leg]?.let(leg::with) ?: leg }) }
     }
@@ -610,11 +610,11 @@ class Planner(
             fun rough(c: Candidate): Double {
                 val transfers = airportTransfers(c, q)
                 val minutes = c.flight.duration.toMinutes() + c.hubs.sumOf { it.rideMinutes } + transfers.toList().sumOf { it.duration.toMinutes() }
-                return c.flight.fare + permits(c.flight, q) + c.hubs.sumOf { it.priceHint } * q.adults + transfers.toList().sumOf { it.fare } + q.valuePerHour * minutes / 60.0
+                return c.flight.ownFare + permits(c.flight, q) + c.hubs.sumOf { it.priceHint } * q.adults + transfers.toList().sumOf { it.fare } + q.valuePerHour * minutes / 60.0
             }
             val perGroup = mutableMapOf<String, Int>()
             // Two sources can offer the same flight: the cheaper one is enough.
-            val different = candidates.sortedBy { it.flight.fare }
+            val different = candidates.sortedBy { it.flight.ownFare }
                 .distinctBy { c -> c.flight.let { listOf(c.group, it.from, it.to, it.depart.toInstant(), it.arrive.toInstant()) } }
             return different.filter { possible(it, q) }.sortedWith(compareBy({ rough(it) }, { it.flight.depart })).filter {
                 val taken = perGroup.getOrDefault(it.group, 0)

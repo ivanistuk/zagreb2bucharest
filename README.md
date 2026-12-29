@@ -7,8 +7,8 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, nights between flights, tight trips, UK travel permits, seats left, saved trips, price messages, closer searches of each weekend, real fares to and from airports and
-Ryanair's own price for every one of its flights are only in the app.
+separate flight tickets, nights between flights, tight trips, UK travel permits, seats left, saved trips, price messages, closer searches of each weekend, real fares to and from airports,
+Ryanair's own price for every one of its flights and Wizz Air's likely own prices are only in the app.
 Neither needs a server, an account or a key.
 
 This is a hobby project for personal, non-commercial use. It isn't connected to FlixBus, Kiwi, Ryanair,
@@ -25,11 +25,14 @@ Google plans to restrict apps from unregistered developers worldwide in 2027. In
 (`adb install`) stays possible, and there's a one-time "advanced flow" on the phone or a free account for
 up to 20 devices. See [Google's guide](https://developer.android.com/developer-verification/guides).
 
+**Wizz Air's prices** are a guess, because only Kiwi's are known. Kiwi asks about 9% more than the airline: for Ryanair, whose own fares
+are known, that was so on 150 flights in December 2026, as long as there were enough seats. Without that part, most Wizz Air prices are
+typical fares such as €19.99 or €29.99. So the app takes it off, writes "about" and names Kiwi's price below. The share stands in
+`android/engine/src/main/kotlin/layover/Model.kt` (`KIWI_FEE`) and needs updating by hand. With a cabin bag, Kiwi's price stays.
+
 **Wizz Discount Club** (Standard) takes €10 off non-stop Wizz Air fares from €29.99, for up to two people. You only
-get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first: the app reads Wizz fares from
-Kiwi, and Wizz decides on its own fare whether the discount applies. That fare may be lower: Kiwi added about €5 per
-person to 70 Ryanair flights in December 2026. So the app only takes the discount off from €35. Below that, it says "Maybe €20
-less with the club".
+get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first, because Wizz Air decides on its own
+fare whether the discount applies.
 
 **Ryanair's prices** come from its own fare finder, not from Kiwi. It lists the cheapest flight of each day, and the app
 asks for the price of any other one that Kiwi names. The fare is for one adult, so if there's only one seat left at that
@@ -130,7 +133,7 @@ if you'd probably miss what comes next, because less than an hour is left for a 
 as long as it's still on the same day, and a bus by the ID that FlixBus gives each ride. If that ID is gone and no other bus leaves the
 same stop at the same time, the app says that the bus isn't for sale any more. New times of trains aren't noticed.
 
-**Price messages for a trip:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
+**Price messages for a trip:** "Tell me about changes" below the journey of a saved trip turns on notifications for that trip. The phone
 then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than
 when you last saw it, if there are only a few seats left at that price, or if a bus or flight is moved or isn't for sale any more.
 

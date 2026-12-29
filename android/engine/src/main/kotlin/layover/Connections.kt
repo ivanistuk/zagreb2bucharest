@@ -52,7 +52,7 @@ internal fun separately(offer: Leg, singles: List<Leg>, q: Query): Leg {
 
 /** Knows Kiwi's price as well. If that's no higher, it's the better way to book. */
 internal fun Leg.with(offer: Offer): Leg =
-    if (offer.fare > fare) copy(together = offer) else copy(fare = offer.fare, url = offer.url, tickets = emptyList())
+    if (offer.fare > ownFare) copy(together = offer) else copy(fare = offer.fare, url = offer.url, tickets = emptyList())
 
 /** The flights of a leg, to tell whether two are the same. */
 internal val Leg.flights: List<Any> get() = segments.map { it.key() }.ifEmpty { listOf(Triple(from, to, depart.toInstant())) }

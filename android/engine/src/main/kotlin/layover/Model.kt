@@ -142,27 +142,33 @@ data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = em
     fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) } + ukPermits
 }
 
+/**
+ * Kiwi asks about this much more for a flight than the airline does. It's the same for Ryanair, whose own fares are known, and Wizz
+ * Air: in December 2026, most of its flights cost about 22, 25.25, 27.10 or 32.70 each, which are fares of 19.99, 22.99, 24.99 and 29.99.
+ */
+const val KIWI_FEE = 1.09
+
+/** What Kiwi asks for a Wizz Air flight, which can be had for less at Wizz Air itself. Not with a cabin bag, as nobody knows what that costs there. */
+val Leg.fromKiwi: Boolean get() = isWizz && !cabinBag
+
+/** What all of you pay to the airline itself. For Wizz Air that's a guess, because only Kiwi's price is known. */
+val Leg.ownFare: Double get() = if (tickets.isNotEmpty()) tickets.sumOf { it.ownFare } else if (fromKiwi) fare / KIWI_FEE else fare
+
 /** Wizz Discount Club Standard: EUR 10 off fares from EUR 29.99, for the member and one companion. */
 object WizzClub {
     const val DISCOUNT = 10.0
     const val FARE_FROM = 29.99
     const val PEOPLE = 2
-    const val KIWI_FEE = 5.0 // about what it adds to a flight from EUR 25 to 35, as measured with Ryanair in December 2026
-
-    /** What is certain to come off. */
-    fun discount(leg: Leg, adults: Int): Double = off(leg, adults) { it >= FARE_FROM + KIWI_FEE }
-
-    /** What may come off on top. Wizz Air's own fare can be a few euros lower than Kiwi's, and then it's too low for a discount. */
-    fun maybe(leg: Leg, adults: Int): Double = off(leg, adults) { it >= FARE_FROM && it < FARE_FROM + KIWI_FEE }
 
     /** None with a cabin bag: Wizz Air sells it on top, and how much of the price is the fare isn't known. */
-    private fun off(leg: Leg, adults: Int, applies: (Double) -> Boolean): Double =
-        if (leg.tickets.isNotEmpty()) leg.tickets.sumOf { off(it, adults, applies) }
-        else if (leg.isWizz && !leg.cabinBag && applies(leg.fare / adults)) DISCOUNT * minOf(adults, PEOPLE) else 0.0
+    fun discount(leg: Leg, adults: Int): Double =
+        if (leg.tickets.isNotEmpty()) leg.tickets.sumOf { discount(it, adults) }
+        // Kiwi rounds the price for all of you to a euro, and its fee isn't always the same to the cent.
+        else if (leg.fromKiwi && (leg.fare + 0.5) / KIWI_FEE / adults > FARE_FROM - 0.15) DISCOUNT * minOf(adults, PEOPLE) else 0.0
 }
 
 fun Leg.price(adults: Int, wizzClub: Boolean): Double =
-    if (wizzClub) fare - WizzClub.discount(this, adults) else fare
+    if (wizzClub) ownFare - WizzClub.discount(this, adults) else ownFare
 
 data class City(
     val id: String,

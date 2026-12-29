@@ -41,11 +41,13 @@ internal class SeatFinder(private val flights: FlightSource) {
         val most = minOf(adults + MORE, MOST_PEOPLE)
         val ends = prices(listOf(own, adults, most))
         val lowest = ends[own] ?: return@coroutineScope null
+        // The seats are to be had at the airline's own price.
+        val fee = if (RYANAIR in flight.url || flight.fromKiwi) KIWI_FEE else 1.0
         val yours = ends.over(adults, lowest, own)
         if (yours > 0) {
             val all = ends + prices(own + 1 until adults)
             val left = (own + 1..adults).first { all.over(it, lowest, own) > 0 } - 1
-            return@coroutineScope Seats(left, (yours / adults).takeIf { it.isFinite() })
+            return@coroutineScope Seats(left, (yours / adults / fee).takeIf { it.isFinite() })
         }
         val price = ends[adults]!!
         if (ends.over(most, price, adults) == 0.0) return@coroutineScope null
@@ -53,7 +55,7 @@ internal class SeatFinder(private val flights: FlightSource) {
         val next = (adults + 1..most).first { all.over(it, price, adults) > 0 }
         // Wizz Air sells the last cheap seats to some of a group and the next ones to the others. Elsewhere, all of them pay more.
         val more = all.over(next, price, adults).let { if (flight.isWizz) it else it / next }
-        Seats(next - 1, more.takeIf { it.isFinite() })
+        Seats(next - 1, (more / fee).takeIf { it.isFinite() })
     }
 
     private companion object {

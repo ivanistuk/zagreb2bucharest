@@ -11,6 +11,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 import layover.Airports
+import layover.KIWI_FEE
 import layover.Leg
 import layover.Mode
 import layover.OfflineException
@@ -21,6 +22,7 @@ import layover.Squeeze
 import layover.Stay
 import layover.Trip
 import layover.WizzClub
+import layover.fromKiwi
 import layover.price
 import layover.soldAlone
 
@@ -315,7 +317,7 @@ fun Leg.warnings(): List<String> = if (mode != Mode.FLIGHT) emptyList() else seg
 /** What Kiwi's price for flights that are cheaper one by one is good for. */
 fun Leg.togetherText(club: Boolean, adults: Int): String? =
     together?.let {
-        "${cents(it.fare - price(adults, club))} more than the two tickets above. It can include Kiwi's Connection Protection, which helps if a late or " +
+        "${(it.fare - price(adults, club)).let { more -> if (tickets.any(Leg::fromKiwi)) "About ${euros(more)}" else cents(more) }} more than the two tickets above. It can include Kiwi's Connection Protection, which helps if a late or " +
             "cancelled flight makes you miss the next one. Kiwi's page says whether it's included."
     }
 
@@ -326,23 +328,13 @@ fun Trip.bookingText(club: Boolean): String? {
     return "${flight.tickets.size} flight tickets" + if (together == null) "" else ", or ${if (estimated) "about " else ""}${euros(together)} with Kiwi"
 }
 
-/** "Includes €20 club discount", or "Maybe €20 less with the club" if that isn't certain and so not in the price. Null when there's none. */
-fun Trip.discountText(club: Boolean): String? {
-    if (!club) return null
-    val (sure, maybe) = legs.sumOf { WizzClub.discount(it, adults) } to legs.sumOf { WizzClub.maybe(it, adults) }
-    return when {
-        sure > 0 -> "Includes ${euros(sure)} club discount" + if (maybe > 0) ", maybe even ${euros(sure + maybe)}" else ""
-        maybe > 0 -> "Maybe ${euros(maybe)} less with the club"
-        else -> null
-    }
-}
+/** "Includes €20 club discount", or null when there's none. */
+fun Trip.discountText(club: Boolean): String? =
+    (if (club) legs.sumOf { WizzClub.discount(it, adults) } else 0.0).takeIf { it > 0 }?.let { "Includes ${euros(it)} club discount" }
 
-/** Why the club discount may apply but isn't in the price, or null when that's not in doubt. */
-fun Leg.discountNote(club: Boolean, adults: Int): String? {
-    val maybe = if (club) WizzClub.maybe(this, adults) else 0.0
-    return if (maybe > 0) "Maybe ${euros(maybe)} less with the club. That needs a Wizz Air fare of at least €29.99 per person. Kiwi's price is only just above that, " +
-        "and Wizz Air's own may be lower. Its site shows which it is." else null
-}
+/** Where the price of a Wizz Air flight comes from. */
+fun Leg.guessNote(): String? =
+    if (fromKiwi) "Kiwi asks ${euros(fare)}, usually about ${((KIWI_FEE - 1) * 100).roundToInt()}% more. Wizz Air's site shows the exact price." else null
 
 /** "Only 2 seats left at this price" */
 fun Seats.text(): String = "Only ${if (left == 1) "1 seat" else "$left seats"} left at this price"
@@ -377,7 +369,7 @@ fun Leg.wholeText(): String = "The price is for the whole ride, ${duration.short
 /** "cabin bag included for each", or null when the price is without one. */
 fun Leg.bagText(adults: Int): String? = if (!cabinBag) null else if (adults == 1) "cabin bag included" else "cabin bag included for each"
 
-fun Leg.priceText(club: Boolean, adults: Int): String = if (mode == Mode.TRAIN && tariff == null) "about ${euros(fare)}" else cents(price(adults, club))
+fun Leg.priceText(club: Boolean, adults: Int): String = price(adults, club).let { if (mode == Mode.TRAIN && tariff == null || fromKiwi) "about ${euros(it)}" else cents(it) }
 
 data class Stop(val time: ZonedDateTime, val place: String)
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.time.Duration
@@ -59,7 +60,8 @@ fun PriceHistory(prices: List<Price>, club: Boolean) {
                     if (sameDay) time.time() else time.toLocalDate().dayAndMonth(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(prices.extremes(club, zone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Lines of about the same length, so that a date doesn't end up on its own.
+            Text(prices.extremes(club, zone), style = MaterialTheme.typography.bodySmall.copy(lineBreak = LineBreak.Heading), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

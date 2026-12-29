@@ -106,13 +106,13 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                             listOfNotNull(before?.let { trip.movesSince(it.first) }?.takeIf { it.isNotEmpty() }?.joinToString(". ", postfix = "."), before?.difference(trip, club))
                         )
                     news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
-                    saved?.history()?.takeIf { it.move(club) }?.let { PriceHistory(it, club) }
-                    if (saved != null && !saved.hasLeft(now)) WatchSwitch(saved.watched, messages, model::watch)
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
                 }
             }
             Journey(trip, chapters, horizon, sides, club, now)
             Column(Modifier.padding(sides).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                saved?.history()?.takeIf { it.move(club) }?.let { PriceHistory(it, club) }
+                if (saved != null && !saved.hasLeft(now)) WatchSwitch(saved.watched, messages, model::watch)
                 if (trip.leftText(now) == null) listOfNotNull(trip.ticketsText(), trip.priceNote(open.checked)).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
                 if (others.isNotEmpty()) Others(trip, others, club) { model.open(it, open.checked) }
                 if (trip.byTrain || others.any { it.byTrain }) TrainCredit()
@@ -150,8 +150,8 @@ private fun WatchSwitch(watched: Boolean, notes: SnackbarHostState, onChange: (B
     val allowed = messagesAllowed()
     Panel {
         SwitchRow(
-            "Tell me when the price changes",
-            "Checked about once a day. You get a message if it changes by €$WORTH_TELLING or more, if few seats are left at it, or if a bus or flight is moved or sold out.",
+            "Tell me about changes",
+            "Checked daily: €$WORTH_TELLING up or down, few seats left, moved or sold out",
             watched && allowed, messageSwitch(allowed, notes, onChange),
         )
     }
@@ -388,7 +388,7 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
             style = MaterialTheme.typography.bodySmall, color = care,
         )
-        leg.discountNote(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
+        leg.guessNote()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
         if (leg.depart.toInstant() > now) Links(leg.links(adults))
     }
 }

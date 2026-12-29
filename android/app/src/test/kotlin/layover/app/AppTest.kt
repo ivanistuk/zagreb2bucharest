@@ -38,7 +38,8 @@ private fun flight(vararg hops: Segment) = Leg(
     hops.map { it.carrier }.distinct().joinToString(" + "), changes = hops.size - 1, segments = hops.toList(),
 )
 private val VIA_BERGAMO = flight(hop("Ryanair", "ZAG", "BGY", at(1, 18, 40), at(1, 19, 55)), hop("Wizz Air Malta", "BGY", "OTP", at(1, 21, 45), at(2, 0)))
-private val TO_BANEASA = flight(hop("Wizz Air", "BUD", "BBU", at(2, 18), at(2, 20)))
+/** At Wizz Air itself it's 60 euros. */
+private val TO_BANEASA = flight(hop("Wizz Air", "BUD", "BBU", at(2, 18), at(2, 20))).copy(fare = 65.4)
 
 /** With ordinary spaces, to compare. */
 private fun String.plain() = replace(NBSP, ' ')
@@ -169,9 +170,9 @@ class FormatTest {
         assertTrue("you pay for a new one yourself" in both.warnings().single())
         assertEquals("2 flight tickets", Trip(listOf(move, both.copy(together = null)), 2).bookingText(true))
         // Only Wizz Air's own price has the club discount, not Kiwi's.
-        val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 78.0, "Wizz Air")), fare = 122.88)
+        val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 85.0, "Wizz Air")), fare = 129.88)
         assertEquals("€117" to "2 flight tickets, or €147 with Kiwi", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
-        assertTrue(wizz.togetherText(true, 2)!!.startsWith("€30.12 more"))
+        assertTrue(wizz.togetherText(true, 2)!!.startsWith("About €30 more"))
         val direct = Trip(listOf(move, VIA_BERGAMO), 2)
         assertEquals(listOf(null, null), listOf(direct.bookingText(true), VIA_BERGAMO.togetherText(true, 2)))
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 4), at(1, 7), 17.0)
@@ -470,7 +471,7 @@ class FormatTest {
     fun `a shared trip has the times, prices and links`() {
         val trip = Trip(listOf(
             Leg(Mode.BUS, "Zagreb", "Budapest Népliget", at(1, 17, 5), at(1, 21), 34.37, "FlixBus", url = "https://shop.global.flixbus.com/x"),
-            Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 21), at(2, 16), 8.0), TO_BANEASA.copy(fare = 80.0, url = "https://www.kiwi.com/x"),
+            Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 21), at(2, 16), 8.0), TO_BANEASA.copy(fare = 87.2, url = "https://www.kiwi.com/x"),
             Leg(Mode.TRANSFER, "BBU", "Bucharest", at(2, 20, 30), at(2, 21), 6.0),
         ), 2, listOf(Stay("Budapest", 1, Duration.ofMinutes(1101))))
         val checked = at(1, 9).toInstant()..at(1, 14).toInstant()
@@ -487,7 +488,7 @@ class FormatTest {
 
             Tue 2 Feb, 15:21 Budapest to BUD airport, about 39 min, about €8
 
-            Wizz Air, €60.00
+            Wizz Air, about €60
             18:00 BUD (BUD)
             20:00 Bucharest Băneasa (BBU)
             Wizz Air: https://www.wizzair.com/en-gb/booking/select-flight/BUD/BBU/2027-02-02/null/2/0/0/null
@@ -529,14 +530,17 @@ class FormatTest {
     }
 
     @Test
-    fun `a club discount that may not apply says so and isn't in the price`() {
+    fun `a Wizz Air flight has the airline's own price, which is a guess`() {
         fun trip(fare: Double) = Trip(listOf(TO_BANEASA.copy(fare = fare)), 2)
-        assertEquals(listOf(null, "Maybe €20 less with the club", "Includes €20 club discount"), listOf(50.0, 64.0, 78.0).map { trip(it).discountText(true) })
-        assertEquals(listOf("€50", "€64", "€58"), listOf(50.0, 64.0, 78.0).map { trip(it).priceText(true) })
-        assertEquals("Includes €20 club discount, maybe even €40", Trip(listOf(TO_BANEASA.copy(fare = 64.0), TO_BANEASA.copy(fare = 78.0)), 2).discountText(true))
-        assertTrue(trip(64.0).legs[0].discountNote(true, 2)!!.startsWith("Maybe €20 less with the club."))
-        assertEquals(listOf(false, true, false), listOf(50.0, 64.0, 78.0).map { trip(it).legs[0].discountNote(true, 2) != null })
-        assertEquals(null to null, trip(64.0).let { it.discountText(false) to it.legs[0].discountNote(false, 2) })
+        assertEquals(listOf(null, "Includes €20 club discount"), listOf(55.0, 65.0).map { trip(it).discountText(true) })
+        assertEquals(listOf("€50", "€40"), listOf(55.0, 65.0).map { trip(it).priceText(true) })
+        assertEquals(null to "€60", trip(65.0).let { it.discountText(false) to it.priceText(false) })
+        val flight = trip(65.0).legs[0]
+        assertEquals(listOf("about €40", "about €60"), listOf(true, false).map { flight.priceText(it, 2) })
+        assertEquals("Kiwi asks €65, usually about 9% more. Wizz Air's site shows the exact price.", flight.guessNote())
+        val bag = flight.copy(cabinBag = true)
+        assertEquals("€65.00" to null, bag.priceText(true, 2) to bag.guessNote())
+        assertNull(VIA_BERGAMO.guessNote())
     }
 
     @Test
@@ -865,11 +869,10 @@ class WatchTest {
 
     @Test
     fun `the club discount counts in a message, too`() = runBlocking {
-        fun dearer(fare: Double) = trip(30, fare).let { it.copy(legs = it.legs.dropLast(1) + TO_BANEASA.copy(fare = 80.0)) }
-        val trips = trips(saved(30).copy(first = dearer(40.0), trip = dearer(40.0)))
-        answer = { Recheck(dearer(50.0), null) }
+        val trips = trips(saved(30))
+        answer = { Recheck(trip(30, 50.0), null) }
         trips.watch(true, now) { _, text -> news += text }
-        assertEquals(listOf("€124 now, was €114"), news)
+        assertEquals(listOf("€104 now, was €94"), news)
     }
 }
 
