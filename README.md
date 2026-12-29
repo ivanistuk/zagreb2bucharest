@@ -127,7 +127,8 @@ saved it, or which ride or flight isn't for sale any more. "Check now" checks al
 are. Only the next trip has a picture, the others are short rows. A trip leaves the list a day after it's over.
 
 **How a price has moved:** once the price of a saved trip has changed, a small line shows it, and the trip's screen says when it was lowest and
-highest. The app keeps the last price of each day on which it checked, so days without a check are missing.
+highest. Of each day on which it checked, the app
+keeps the lowest, the highest and the last price. Days without a check are missing.
 
 **Moved buses and flights:** if the bus or a flight of a saved trip has a new time, the app says so and shows the trip with that time. It also says
 if you'd probably miss what comes next, because less than an hour is left for a flight or less than 15 minutes for a bus or train. It finds a flight by its number,

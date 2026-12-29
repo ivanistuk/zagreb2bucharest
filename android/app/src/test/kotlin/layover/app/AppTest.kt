@@ -630,13 +630,22 @@ class SavedTripTest {
         val day = saved.at(40.0, 1)
         assertEquals(listOf(114, 114), day.line())
         assertFalse(day.history().move(false))
-        // Of each day only the last price stays, and of the same one for days only the first and the last day.
+        // Of the same price for days, only the first and the last day stay.
         val week = day.at(52.0, 2).at(50.0, 2, 3).at(50.0, 3).at(50.0, 5).at(35.0, 6).at(60.0, 7)
-        assertEquals(listOf(114, 114, 124, 124, 109, 134), week.line())
-        assertEquals(listOf(later(2, 3), later(5)), week.history().subList(2, 4).map { it.time })
+        assertEquals(listOf(114, 114, 126, 124, 124, 109, 134), week.line())
+        assertEquals(listOf(later(2, 3), later(5)), week.history().subList(3, 5).map { it.time })
         assertTrue(week.history().move(false))
         assertEquals("Lowest €109 on 3 Jan, highest €134 on 4 Jan", week.history().extremes(false, zone).plain())
         assertEquals("Lowest €114, highest €126", saved.at(52.0, 0, 1).history().extremes(false, zone).plain())
+        // Of each day, the last price stays, and the lowest and highest before it.
+        val busy = saved.at(32.0, 0, 1).at(49.0, 0, 2)
+        assertEquals(listOf(114, 106, 123), busy.line())
+        assertEquals("Lowest €106, highest €123", busy.history().extremes(false, zone).plain())
+        assertEquals(listOf(114, 106, 123, 116), busy.at(44.0, 0, 3).at(42.0, 0, 4).line())
+        assertEquals(listOf(114, 130, 104), saved.at(45.0, 0, 1).at(56.0, 0, 2).at(50.0, 0, 3).at(30.0, 0, 4).line())
+        assertEquals(listOf(114, 106, 123, 116, 114, 104), busy.at(42.0, 0, 4).at(40.0, 1).at(35.0, 1, 1).at(30.0, 1, 2).line())
+        // All of it at one price needs no more than its beginning and its end.
+        assertEquals(listOf(later(0), later(1, 5)), saved.at(40.0, 0, 2).at(40.0, 0, 5).at(40.0, 1).at(40.0, 1, 5).history().map { it.time })
         // Nobody knows what it would cost while it isn't for sale.
         assertEquals(week.line(), week.with(Recheck(priced(60.0), later(8), bus), later(8), zone).line())
         // One from before the prices were kept starts with what it knows.

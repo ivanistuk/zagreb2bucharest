@@ -35,7 +35,7 @@ data class SavedTrip(
     val missing: Leg? = null,
     val watched: Boolean = false,
     val known: Trip? = null,
-    /** What it cost at each check, at most once a day. Empty until the first one, and for trips saved before 1.26. */
+    /** What it cost at the checks, of which only some are kept for each day. Empty until the first one, and for trips saved before 1.26. */
     val prices: List<Price> = emptyList(),
 ) {
     val key: String get() = first.savedKey(cabinBag)
@@ -95,13 +95,18 @@ data class Price(val time: Instant, val full: Double, val club: Double) {
 
 private fun Trip.at(time: Instant) = Price(time, price(false), price(true))
 
-/** With the price of [now]. Of each day, only the last one stays, and of a price that stays the same only when that began and ended. The first one is from when the trip was saved. */
+/**
+ * With the price of [now]. Of each day, the last one stays and the lowest and highest before it, and of a price that stays the same only
+ * when that began and ended. The first one is from when the trip was saved.
+ */
 private fun List<Price>.adding(now: Price, zone: ZoneId): List<Price> {
-    fun Price.sameAs(other: Price) = full == other.full && club == other.club
     fun Price.day() = time.atZone(zone).toLocalDate()
-    val before = if (size > 1 && last().day() == now.day()) dropLast(1) else this
-    val goesOn = before.size > 1 && before.takeLast(2).all { it.sameAs(now) }
-    return (if (goesOn) before.dropLast(1) else before) + now
+    fun Price.sameAs(other: Price) = full == other.full && club == other.club
+    val all = this + now
+    val today = all.filter { it.day() == now.day() }
+    val ends = listOf(Price::full, Price::club).flatMap { price -> listOf(today.minOf(price), today.maxOf(price)).map { end -> today.last { price(it) == end } } }
+    val kept = all.filterIndexed { i, price -> i == 0 || i == all.lastIndex || price !in today || price in ends }
+    return kept.filterIndexed { i, price -> i == 0 || i == kept.lastIndex || !(price.sameAs(kept[i - 1]) && price.sameAs(kept[i + 1])) }
 }
 
 /** Whether there's anything to see in the line of these prices. */
