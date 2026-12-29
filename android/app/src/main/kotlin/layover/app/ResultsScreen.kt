@@ -42,7 +42,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -56,7 +55,7 @@ fun ResultsScreen(model: LayoverViewModel, search: Search, title: String) {
     Scaffold(topBar = { BackBar(title, model::back) }) { insets ->
         when (search) {
             is Search.Running -> Middle(insets) {
-                RouteLoading()
+                SkyLoading(Modifier.widthIn(max = 420.dp))
                 Text(
                     when (search.step) {
                         Step.CITIES -> "Finding cities within reach…"
@@ -197,8 +196,8 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.widthIn(min = width).semantics { if (isBest) stateDescription = "Lowest of all" },
                     colors = CardDefaults.cardColors(containerColor = if (isBest) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
-                    Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-                        Text(period.text(), style = MaterialTheme.typography.labelMedium.copy(fontFamily = Narrow, fontWeight = FontWeight.SemiBold), softWrap = false)
+                    Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp).align(Alignment.CenterHorizontally), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(period.text(), style = MaterialTheme.typography.labelSmall, softWrap = false)
                         Text(trip?.priceText(club) ?: if (model.closer[period]?.finished == true) "none" else "none yet", style = MaterialTheme.typography.titleLarge, softWrap = false)
                     }
                 }
@@ -222,13 +221,11 @@ private fun Modifier.toTheEdges() = layout { row, space ->
 private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // With large letters, the time goes below the price.
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(trip.priceText(club), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineSmall)
-                Text(trip.travelTime.short() + if (trip.nights > 0) " travelling" else "", Modifier.alignByBaseline(), style = MaterialTheme.typography.titleMedium)
-            }
-            Times(trip)
+        TripHead(trip) {
+            Text(trip.priceText(club), style = MaterialTheme.typography.headlineLarge)
+            Text(trip.travelTime.short() + if (trip.nights > 0) " travelling" else "", style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)

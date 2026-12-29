@@ -74,6 +74,12 @@ fun ZonedDateTime.time(): String = format(TIME)
 fun ZonedDateTime.day(): String = format(DAY)
 fun ZonedDateTime.dayAndTime(): String = "${day()},$NBSP${time()}"
 fun Trip.arrivalLabel(): String = if (arrive.toLocalDate() == depart.toLocalDate()) arrive.time() else arrive.dayAndTime()
+/** "Sat 23 Jan", or "Fri 22 – Sat 23 Jan" for a trip into another day. */
+fun Trip.days(): String = when {
+    arrive.toLocalDate() == depart.toLocalDate() -> depart.day()
+    arrive.month == depart.month -> "${depart.day().substringBeforeLast(NBSP)}$NBSP– ${arrive.day()}"
+    else -> "${depart.day()}$NBSP– ${arrive.day()}"
+}
 fun LocalDate.short(): String = format(DAY)
 fun LocalDate.dayAndMonth(): String = format(SHORT)
 
@@ -216,6 +222,23 @@ fun Trip.tightText(): String? {
 internal fun Trip.nightsBefore(i: Int): Stay? {
     if (i == 0 || legs[i - 1].mode == Mode.FLIGHT || legs[i].mode == Mode.FLIGHT) return null
     return stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1)?.takeIf { it.nights > 0 }
+}
+
+/** A part of the trip with its own picture: one ride or flight with the ways to it, from [first] to [last], or the night [before] a leg. */
+internal data class Chapter(val before: Int? = null, val first: Int = 0, val last: Int = -1)
+
+/** Leaving the airport still belongs to the flight, and getting to one already does. */
+internal fun Trip.chapters(): List<Chapter> {
+    val all = mutableListOf<Chapter>()
+    var travelled = true
+    legs.forEachIndexed { i, leg ->
+        if (nightsBefore(i) != null) all += Chapter(before = i)
+        val leaving = leg.mode == Mode.TRANSFER && i > 0 && legs[i - 1].mode == Mode.FLIGHT
+        val open = all.lastOrNull()?.takeIf { it.before == null && (leaving || !travelled) }
+        if (open != null) all[all.lastIndex] = open.copy(last = i) else all += Chapter(first = i, last = i)
+        travelled = leg.mode != Mode.TRANSFER || leaving
+    }
+    return all
 }
 
 /** What the time before leg [i] is for, or null when there's hardly any. */

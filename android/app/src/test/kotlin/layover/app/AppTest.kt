@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -39,6 +40,63 @@ private val TO_BANEASA = flight(hop("Wizz Air", "BUD", "BBU", at(2, 18), at(2, 2
 
 /** With ordinary spaces, to compare. */
 private fun String.plain() = replace(NBSP, ' ')
+
+class SkyTest {
+    private fun sun(month: Int, day: Int, hour: Int, minute: Int = 0) = sunAt(ZonedDateTime.of(2027, month, day, hour, minute, 0, 0, ZoneId.of("Europe/Zagreb")).toInstant(), 45.8, 16.0)
+
+    @Test
+    fun `the sun rises and sets in Zagreb when the calendar says so`() {
+        // 07:33 and 16:35 on 16 January, 05:07 and 20:50 on 21 June, when its middle is 0.8 degrees below the horizon.
+        for ((sun, rising) in listOf(sun(1, 16, 7, 33) to true, sun(1, 16, 16, 35) to false, sun(6, 21, 5, 7) to true, sun(6, 21, 20, 50) to false)) {
+            assertEquals(-0.8, sun.height, 0.7)
+            assertEquals(rising, sun.rising)
+        }
+        assertEquals(23.3, sun(1, 16, 12, 5).height, 0.5)
+    }
+
+    @Test
+    fun `every hour has its mood`() {
+        assertEquals(listOf(Mood.NIGHT, Mood.MORNING, Mood.DAY, Mood.EVENING, Mood.NIGHT), listOf(6, 8, 12, 17, 19).map { sun(1, 16, it).mood() })
+        assertEquals(listOf(Mood.MORNING, Mood.DAY, Mood.EVENING), listOf(6, 17, 21).map { sun(6, 21, it).mood() })
+    }
+
+    @Test
+    fun `the sky changes little by little`() {
+        fun Sun.parts() = sky().let { listOf(it.red, it.green, it.blue) }
+        for (minute in 0 until 24 * 60 step 5) {
+            val (now, next) = sun(1, 16, minute / 60, minute % 60).parts() to sun(1, 16, (minute + 5) / 60 % 24, (minute + 5) % 60).parts()
+            assertTrue(now.zip(next).all { (a, b) -> abs(a - b) < .15f }, "at ${minute / 60}:${minute % 60}")
+        }
+    }
+
+    @Test
+    fun `the sun is where the trip is`() {
+        // It sets about 40 minutes earlier in Bucharest than in Zagreb.
+        val trip = Trip(listOf(flight(hop("Ryanair", "ZAG", "OTP", at(1, 15), at(1, 17)))), 1)
+        assertTrue(trip.sunAt(at(1, 17)).height < sunAt(at(1, 17).toInstant(), 45.8, 16.0).height - 5)
+        assertEquals(sunAt(at(1, 14).toInstant(), 45.7, 16.1).height, trip.sunAt(at(1, 14)).height, 0.2)
+    }
+
+    @Test
+    fun `a trip has a scene for every ride, night and flight`() {
+        fun move(from: String, to: String, start: ZonedDateTime, end: ZonedDateTime) = Leg(Mode.TRANSFER, from, to, start, end, 5.0)
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 17), at(1, 21), 30.0, "FlixBus")
+        val trip = Trip(listOf(bus, move("Budapest", "BUD", at(2, 16), at(2, 17)), TO_BANEASA, move("BBU", "Bucharest", at(2, 21), at(2, 22))), 1, listOf(Stay("Budapest", 1, Duration.ofHours(19))))
+        assertEquals(listOf(Chapter(first = 0, last = 0), Chapter(before = 1), Chapter(first = 1, last = 3)), trip.chapters())
+        // Without a night, the way to the airport still belongs to the flight.
+        val soon = Trip(listOf(move("Zagreb", "ZAG", at(1, 8), at(1, 9)), flight(hop("Ryanair", "ZAG", "BUD", at(1, 10), at(1, 11))), move("BUD", "Budapest", at(1, 12), at(1, 13)), bus.copy(depart = at(1, 14))), 1)
+        assertEquals(listOf(Chapter(first = 0, last = 2), Chapter(first = 3, last = 3)), soon.chapters())
+        assertEquals(trip.legs.indices.toList(), trip.chapters().filter { it.before == null }.flatMap { (it.first..it.last) })
+    }
+
+    @Test
+    fun `a trip into another day names both days`() {
+        fun days(start: ZonedDateTime, end: ZonedDateTime) = Trip(listOf(flight(hop("Ryanair", "ZAG", "OTP", start, end))), 1).days().plain()
+        assertEquals("Mon 1 Feb", days(at(1, 8), at(1, 11)))
+        assertEquals("Mon 1 – Tue 2 Feb", days(at(1, 22), at(2, 1)))
+        assertEquals("Sun 28 Feb – Mon 1 Mar", days(at(28, 22), at(28, 22).plusHours(3)))
+    }
+}
 
 class FormatTest {
     @Test
