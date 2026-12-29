@@ -1,0 +1,13 @@
+<!-- The sky at dusk: night above, and the last light over the horizon at 70. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0H108V108H0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="108">
+                <item android:offset="0.17" android:color="#1C1D5C" />
+                <item android:offset="0.39" android:color="#5A3A86" />
+                <item android:offset="0.57" android:color="#E5647A" />
+                <item android:offset="0.68" android:color="#F7AE8E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
