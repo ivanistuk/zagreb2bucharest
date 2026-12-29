@@ -30,7 +30,7 @@ class Shared private constructor(app: Context) {
     private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "ZaBu/${BuildConfig.VERSION_NAME} (+$it)") }
     val hasTrains = trains != null
     val planner = Planner(flixbus, kiwi, ryanair, trains)
-    private val rechecker = Rechecker(flixbus, kiwi, ryanair)
+    val rechecker = Rechecker(flixbus, kiwi, ryanair)
 
     val trips: SavedTrips = SavedTrips(
         store.loadTrips(),

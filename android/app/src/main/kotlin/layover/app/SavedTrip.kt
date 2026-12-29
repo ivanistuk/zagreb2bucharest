@@ -16,6 +16,7 @@ import layover.Recheck
 import layover.Trip
 import layover.missed
 import layover.numbered
+import layover.scarcest
 
 /**
  * A trip to come back to. [first] is how it was when it was saved, and [trip] is the same at the prices and times of when it was last
@@ -69,8 +70,16 @@ data class SavedTrip(
             abs(euroCount(trip.price(club)) - euroCount(seen.price(club))) >= WORTH_TELLING -> "${trip.priceText(club)} now, was ${seen.priceText(club)}"
             else -> null
         }
-        return trip.movesSince(seen) + listOfNotNull(price)
+        val few = trip.scarcest?.takeIf { leg -> seen.scarcest.let { it == null || leg.seats!!.left < it.seats!!.left } }
+        return trip.movesSince(seen) + listOfNotNull(price, few?.seats?.text(), few?.afterSeats(trip.adults))
     }
+}
+
+/** What a message about seats goes on with: "The flight at 11:05 then costs about €6 more each", or which one it's about if that isn't known. */
+private fun Leg.afterSeats(adults: Int): String {
+    val more = seats!!.moreText(adults) ?: return "That's for ${name()}"
+    val costs = "${name()}${if (seats!!.left < adults) "" else " then"} cost${if (several) "" else "s"} $more"
+    return if (seats!!.left < adults) "So $costs" else "T${costs.drop(1)}"
 }
 
 /** What a trip cost at that [time], in [full] and with the Wizz [club]. */

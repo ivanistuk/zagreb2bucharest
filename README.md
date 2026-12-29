@@ -7,7 +7,7 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, nights between flights, tight trips, UK travel permits, saved trips, price messages, closer searches of each weekend, real fares to and from airports and
+separate flight tickets, nights between flights, tight trips, UK travel permits, seats left, saved trips, price messages, closer searches of each weekend, real fares to and from airports and
 Ryanair's own price for every one of its flights are only in the app.
 Neither needs a server, an account or a key.
 
@@ -28,11 +28,17 @@ up to 20 devices. See [Google's guide](https://developer.android.com/developer-v
 **Wizz Discount Club** (Standard) takes €10 off non-stop Wizz Air fares from €29.99, for up to two people. You only
 get that price on wizzair.com while signed in, not on Kiwi. Check the fare there first: the app reads Wizz fares from
 Kiwi, and Wizz decides on its own fare whether the discount applies. That fare may be lower: Kiwi added about €5 per
-person to 70 Ryanair flights in December 2026. So up to €35, the app says that the discount may not apply.
+person to 70 Ryanair flights in December 2026. So the app only takes the discount off from €35. Below that, it says "Maybe €20
+less with the club".
 
 **Ryanair's prices** come from its own fare finder, not from Kiwi. It lists the cheapest flight of each day, and the app
 asks for the price of any other one that Kiwi names. The fare is for one adult, so if there's only one seat left at that
-price, two people pay more than the app says.
+price, two people pay more than the price in the list. The trip's screen then says so.
+
+**Seats left:** the app says "Only 2 seats left at this price" when there are few, and for flights about how much more the next ones
+cost. FlixBus sends that number itself, so buses have it in the list too. For flights, the app finds it out when you open a trip
+or when it checks a saved one: it asks Kiwi for up to four more people than you are and looks where the price per person goes up.
+That takes a few seconds. No number means that there are enough seats, or that Kiwi didn't answer.
 
 **Trains** have real times, but most have no price, so the app guesses one and writes "about".
 
@@ -84,6 +90,7 @@ hardly enough to sleep, and the trip says "Only 5 h 15 min in Venice". So a trip
 
 **Options:** nights, the longest ride, the time at the airport, trains, people and discounts are behind one line on the first screen,
 which says what they're set to. Tap it to change them. When you choose a city, those of your recent searches are listed first.
+A recent search only names its dates and what else is different from the options now.
 
 **Places to stay:** lodging is never in the price. For every night on the way, a trip has a button that opens Booking.com,
 in its app if you have it, with the city, the dates and the number of people filled in.
@@ -111,7 +118,7 @@ and the others stand below them in short rows. The button next to it, such as "�
 same flight, the trip's screen lists them.
 
 **Saved trips:** the bookmark on a trip's screen saves it to the top of the first screen. When you open the app, it checks
-the saved trips whose prices are more than an hour old, which takes a second or two for each. It then says what a trip cost when you
+the saved trips whose prices are more than an hour old, which takes a few seconds for each. It then says what a trip cost when you
 saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Guessed train prices stay as they
 are. Only the next trip has a picture, the others are short rows. A trip leaves the list a day after it's over.
 
@@ -125,7 +132,7 @@ same stop at the same time, the app says that the bus isn't for sale any more. N
 
 **Price messages for a trip:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
 then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than
-when you last saw it, or if a bus or flight is moved or isn't for sale any more.
+when you last saw it, if there are only a few seats left at that price, or if a bus or flight is moved or isn't for sale any more.
 
 **Price messages for a search:** the bell at the top of the results does the same for a whole search. The phone repeats it about once a
 day and tells you which weekends or weeks are at least €5 cheaper than when you last looked, whatever trip that is. With more than eight,

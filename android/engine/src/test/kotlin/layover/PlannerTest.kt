@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -861,6 +862,22 @@ class RecheckTest {
     }
 
     @Test
+    fun `each flight gets the seats that are left at its price`() = runTest {
+        val few = object : FlightSource by FakeFlights(emptyList()) {
+            override suspend fun together(leg: Leg, q: Query) = when {
+                leg.changes > 0 -> Offer(120.0, "kiwi")
+                leg.from == "BGY" -> throw SourceException("busy")
+                else -> Offer(if (q.adults > 3) 30.0 * q.adults else 20.0 * q.adults, "kiwi")
+            }
+        }
+        val finder = Rechecker(FakeGround(emptyList()), few, FakeFares()) { FRIDAY.minusDays(10) }
+        val counted = finder.withSeats(trip(bus.copy(seats = Seats(4)), transfer, tickets), false, since)
+        assertEquals(trip(bus.copy(seats = Seats(4)), transfer, tickets.copy(tickets = listOf(there.copy(seats = Seats(3, 10.0)), onward))), counted)
+        val alone = direct.copy(carrier = "Ryanair")
+        assertEquals(trip(alone.copy(seats = Seats(3, 10.0))), finder.withSeats(trip(alone), false, since))
+    }
+
+    @Test
     fun `what isn't for sale any more is named and keeps its price`() = runTest {
         val before = Trip(listOf(bus, transfer, direct), 2)
         assertEquals(Recheck(before.copy(legs = listOf(bus, transfer, direct.copy(fare = 35.0, url = "new"))), null, bus), check(before, offer = Offer(35.0, "new")))
@@ -1028,9 +1045,9 @@ class WizzClubTest {
         flight(FRIDAY, "10:10", "12:30", fare, carrier).price(adults, club)
 
     @Test
-    fun `ten euros off from 29,99 per person`() {
+    fun `ten euros off from 29,99 per person at Wizz Air, which is up to five more at Kiwi`() {
         assertEquals(21.0, price(21.0))
-        assertEquals(19.99, price(29.99), 1e-9)
+        assertEquals(listOf(29.99, 34.5, 25.0), listOf(29.99, 34.5, 35.0).map { price(it) })
         assertEquals(49.0, price(59.0))
         assertEquals(59.0, price(59.0, club = false))
         assertEquals(42.0, price(42.0, adults = 2)) // 21 each
@@ -1058,13 +1075,13 @@ class WizzClubTest {
         assertEquals(64.52, flight(FRIDAY, "10:10", "12:30", 64.52).copy(cabinBag = true).price(1, true))
 
     @Test
-    fun `just above the limit, Wizz Air's own fare may be too low for the discount`() {
-        fun unsure(fare: Double, adults: Int = 1, carrier: String = "Wizz Air") = WizzClub.unsure(flight(FRIDAY, "10:10", "12:30", fare, carrier), adults)
-        assertEquals(listOf(false, true, true, false), listOf(29.0, 30.0, 34.5, 35.0).map { unsure(it) })
-        assertEquals(listOf(true, false), listOf(65.0, 78.0).map { unsure(it, adults = 2) })
-        assertFalse(unsure(32.0, carrier = "Ryanair"))
-        val both = booked(listOf(single("ZAG", "FCO", FRIDAY, "08:00", "09:30", 40.0), single("FCO", "OTP", FRIDAY, "14:00", "16:00", 32.0, "Wizz Air Malta")))
-        assertTrue(WizzClub.unsure(both, 1))
+    fun `just above the limit, Wizz Air's own fare may be too low, so the discount only may apply`() {
+        fun maybe(fare: Double, adults: Int = 1, carrier: String = "Wizz Air") = WizzClub.maybe(flight(FRIDAY, "10:10", "12:30", fare, carrier), adults)
+        assertEquals(listOf(0.0, 10.0, 10.0, 0.0), listOf(29.0, 30.0, 34.5, 35.0).map { maybe(it) })
+        assertEquals(listOf(20.0, 0.0), listOf(65.0, 78.0).map { maybe(it, adults = 2) })
+        assertEquals(0.0, maybe(32.0, carrier = "Ryanair"))
+        val both = booked(listOf(single("ZAG", "FCO", FRIDAY, "08:00", "09:30", 40.0, "Wizz Air"), single("FCO", "OTP", FRIDAY, "14:00", "16:00", 32.0, "Wizz Air Malta")))
+        assertEquals(10.0 to 10.0, WizzClub.discount(both, 1) to WizzClub.maybe(both, 1))
     }
 
     @Test
@@ -1073,6 +1090,79 @@ class WizzClubTest {
         val other = Trip(listOf(flight(FRIDAY, "10:00", "15:00", 55.0, "Ryanair")), 1)
         assertEquals(listOf(other), unbeaten(listOf(wizz, other), wizzClub = false))
         assertEquals(listOf(wizz), unbeaten(listOf(wizz, other), wizzClub = true))
+    }
+}
+
+class SeatsTest {
+    /** Kiwi, which sells a flight to so many people for that much in all. */
+    private class Kiwi(vararg val totals: Double?) : FlightSource by FakeFlights(emptyList()) {
+        val asked = mutableListOf<Int>()
+        override suspend fun together(leg: Leg, q: Query): Offer? {
+            asked += q.adults
+            return totals.getOrNull(q.adults - 1)?.let { Offer(it, "kiwi") }
+        }
+    }
+
+    private val ryanair = flight(FRIDAY, "10:00", "12:00", 40.0, "Ryanair").copy(url = "https://www.ryanair.com/x")
+    private val wizz = flight(FRIDAY, "10:00", "12:00", 40.0, "Wizz Air").copy(url = "https://www.kiwi.com/x")
+    private suspend fun left(kiwi: Kiwi, adults: Int, flight: Leg = ryanair): String? =
+        SeatFinder(kiwi).find(flight, adults, Query(ZAGREB, BUCHAREST, FRIDAY, FRIDAY, adults))?.let { "${it.left} ${it.more?.toInt()}" }
+
+    @Test
+    fun `the price per person goes up when a group is too large for the seats that are left`() = runTest {
+        assertEquals("2 6", left(Kiwi(23.0, 47.0, 89.0, 119.0, 149.0, 180.0), 2))
+        assertEquals("4 7", left(Kiwi(41.0, 81.0, 122.0, 163.0, 240.0, 288.0), 1))
+        // Prices without cents aren't quite the same per person.
+        assertNull(left(Kiwi(23.0, 47.0, 70.0, 94.0, 117.0, 141.0), 2))
+        assertNull(left(Kiwi(98.0, 197.0, 292.0, 388.0, 480.0, 572.0), 2))
+        // Less than a euro more for each isn't worth telling, but what comes after it is.
+        assertNull(left(Kiwi(40.0, 80.0, 122.0, 163.0, 204.0, 245.0), 2))
+        assertEquals("4 10", left(Kiwi(40.0, 80.0, 122.0, 163.0, 250.0, 300.0), 2))
+    }
+
+    @Test
+    fun `plenty of seats take two or three questions`() = runTest {
+        val plenty = Kiwi(*Array(9) { 40.0 * (it + 1) })
+        assertNull(left(plenty, 2))
+        assertEquals(listOf(1, 2, 6), plenty.asked.sorted())
+        plenty.asked.clear()
+        assertNull(left(plenty, 2, wizz))
+        assertEquals(listOf(2, 6), plenty.asked.sorted())
+        plenty.asked.clear()
+        // Nobody can book for more than nine.
+        assertNull(left(plenty, 9))
+        assertEquals(listOf(1, 9), plenty.asked.sorted())
+    }
+
+    @Test
+    fun `Ryanair's own fare is for one person, so two may pay more`() = runTest {
+        assertEquals("1 8", left(Kiwi(39.0, 94.0, 142.0, 190.0, 237.0, 284.0), 2))
+        assertEquals("2 10", left(Kiwi(39.0, 78.0, 147.0, 196.0), 3))
+        // Kiwi's own price is already the one for both.
+        assertNull(left(Kiwi(39.0, 94.0, 142.0, 190.0, 237.0, 284.0), 2, wizz))
+    }
+
+    @Test
+    fun `Wizz Air sells the last seats at a price to a part of the group`() = runTest {
+        assertEquals("2 3", left(Kiwi(22.0, 44.0, 69.0, 94.0, 119.0, 144.0), 2, wizz))
+        // One of you has the last cheap one already.
+        assertNull(left(Kiwi(22.0, 47.0, 72.0, 97.0, 122.0, 147.0), 2, wizz))
+    }
+
+    @Test
+    fun `no price for more people means that there are no more seats`() = runTest {
+        assertEquals("3 null", left(Kiwi(40.0, 80.0, 120.0), 2))
+        assertEquals("1 null", left(Kiwi(40.0), 2))
+        // Kiwi doesn't sell it at all.
+        assertNull(left(Kiwi(), 2))
+    }
+
+    @Test
+    fun `the ride or flight with the fewest seats counts for a trip`() {
+        val trip = Trip(listOf(bus(FRIDAY, "07:00", "09:00").copy(seats = Seats(3)), booked(listOf(ryanair, wizz.copy(seats = Seats(2, 6.0))))), 2)
+        assertEquals(wizz.copy(seats = Seats(2, 6.0)), trip.scarcest)
+        assertEquals(3, trip.priced.size)
+        assertNull(Trip(listOf(ryanair), 2).scarcest)
     }
 }
 

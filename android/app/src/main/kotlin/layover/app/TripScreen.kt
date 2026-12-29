@@ -2,6 +2,7 @@ package layover.app
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,8 +32,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,7 +65,8 @@ import layover.WizzClub
 
 @Composable
 fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
-    val trip = open.trip
+    var trip by remember(open.trip) { mutableStateOf(open.trip) }
+    LaunchedEffect(open.trip) { trip = model.withSeats(open) }
     val club = model.settings.wizzClub
     val saved = model.savedAs(open)
     val others = othersOf(model, open)
@@ -145,7 +151,7 @@ private fun WatchSwitch(watched: Boolean, notes: SnackbarHostState, onChange: (B
     Panel {
         SwitchRow(
             "Tell me when the price changes",
-            "Checked about once a day. You get a message if it changes by €$WORTH_TELLING or more, or if a bus or flight is moved or sold out.",
+            "Checked about once a day. You get a message if it changes by €$WORTH_TELLING or more, if few seats are left at it, or if a bus or flight is moved or sold out.",
             watched && allowed, messageSwitch(allowed, notes, onChange),
         )
     }
@@ -329,6 +335,7 @@ private fun BothFlights(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                     Text(if (other != null) cents(other.fare) else leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
                 }
                 listOfNotNull(leg.togetherText(club, adults), leg.bagText(adults)?.replaceFirstChar { it.uppercase() }).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                leg.seats?.takeIf { ahead }?.let { Text(it.fullText(adults), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                 if (ahead) Links(if (other != null) listOf(BookingLink("Kiwi", other.url, best = false)) else leg.links(adults))
             }
         }
@@ -362,7 +369,7 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
     }
     val first = leg.segments.firstOrNull().takeIf { !flight && leg.segments.size > 1 }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column {
+        Column(Modifier.animateContentSize()) { // the seats take a moment to find out
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(painterResource(leg.mode.icon), name, Modifier.padding(top = 1.dp).size(20.dp))
                 Text(first?.title(leg.mode)?.ifEmpty { name } ?: leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -375,6 +382,7 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
             Text((listOf(facts.joinToString(", ")) + listOfNotNull(first?.let { leg.wholeText() })).joinToString(". "), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
+            leg.seats?.takeIf { leg.depart.toInstant() > now }?.let { Text(it.fullText(adults), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = care) }
         }
         if (leg.mode == Mode.TRAIN) Text(
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),

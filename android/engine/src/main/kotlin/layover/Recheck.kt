@@ -22,6 +22,8 @@ class Rechecker(
     private val fares: FareFinder,
     private val today: () -> LocalDate = LocalDate::now,
 ) {
+    private val seatFinder = SeatFinder(flights)
+
     /** Prices from before [since] are asked for again. [cabinBag] says whether the search was for flights with one. */
     suspend fun check(trip: Trip, cabinBag: Boolean, since: Instant): Recheck = withContext(PriceCheck(since)) {
         val prices = coroutineContext[PriceCheck]!!
@@ -29,7 +31,32 @@ class Rechecker(
         // Then some of them are older prices, which would look like new ones.
         if (prices.unreachable.isNotEmpty()) throw OfflineException()
         if (prices.incomplete) throw SourceException("Not every site answered")
-        Recheck(trip.moved(trip.legs.zip(found) { before, now -> now ?: before }), prices.times?.start, trip.legs.zip(found).find { it.second == null }?.first)
+        val missing = trip.legs.zip(found).find { it.second == null }?.first
+        val now = trip.moved(trip.legs.zip(found) { before, now -> now ?: before })
+        Recheck(if (missing == null) withSeats(now, cabinBag, since) else now, prices.times?.start, missing)
+    }
+
+    /** The trip with how many seats are left at the price of each flight, as far as that can be found out. Answers from before [since] are asked for again. */
+    suspend fun withSeats(trip: Trip, cabinBag: Boolean, since: Instant): Trip = withContext(PriceCheck(since)) {
+        suspend fun Leg.counted(): Leg = copy(seats = try {
+            query(this, trip.adults, cabinBag)?.let { seatFinder.find(this, trip.adults, it) }
+        } catch (_: SourceException) {
+            null
+        })
+        trip.copy(legs = trip.legs.map { leg ->
+            async {
+                if (leg.mode != Mode.FLIGHT) leg
+                else if (leg.tickets.isEmpty()) leg.counted()
+                else leg.copy(tickets = leg.tickets.map { async { it.counted() } }.awaitAll())
+            }
+        }.awaitAll())
+    }
+
+    /** A search for just this [flight], or null if one of its airports isn't known. */
+    private fun query(flight: Leg, adults: Int, cabinBag: Boolean): Query? {
+        val (from, to) = listOf(flight.from, flight.to).map { (Airports[it] ?: return null).toCity() }
+        val day = flight.depart.toLocalDate()
+        return Query(from, to, day, day, adults, cabinBag = cabinBag)
     }
 
     /** The same leg as it's sold now, or null if it isn't for sale any more. */
@@ -43,7 +70,7 @@ class Rechecker(
     private suspend fun flight(leg: Leg, adults: Int, cabinBag: Boolean): Leg? {
         val from = Airports[leg.from] ?: return null
         val to = Airports[leg.to] ?: return null
-        val q = Query(from.toCity(), to.toCity(), leg.depart.toLocalDate(), leg.depart.toLocalDate(), adults, cabinBag = cabinBag)
+        val q = query(leg, adults, cabinBag) ?: return null
         if (leg.tickets.isEmpty()) {
             // It's cheaper at Ryanair itself, but there it can only be found by its time.
             suspend fun own(depart: ZonedDateTime) = if (leg.segments.singleOrNull()?.isRyanair == true) fares.flightAt(from, to, depart, q) else null
@@ -63,7 +90,7 @@ class Rechecker(
 
 /** This leg with the price, the times and the flight numbers that it's sold with [now]. */
 private fun Leg.soldAs(now: Leg): Leg = numbered(now).run {
-    copy(depart = now.depart, arrive = now.arrive, fare = now.fare, url = now.url, segments = segments.zip(now.segments) { a, b -> a.copy(depart = b.depart, arrive = b.arrive) })
+    copy(depart = now.depart, arrive = now.arrive, fare = now.fare, url = now.url, seats = now.seats, segments = segments.zip(now.segments) { a, b -> a.copy(depart = b.depart, arrive = b.arrive) })
 }
 
 /** The trip with the flight numbers and the IDs of buses that a [later] check of it has found out, because only they tell where one went when it's moved. */

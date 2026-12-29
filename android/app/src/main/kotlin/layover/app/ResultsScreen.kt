@@ -65,6 +65,7 @@ import layover.Options
 import layover.Step
 import layover.Trip
 import layover.rankTight
+import layover.scarcest
 import layover.week
 
 @Composable
@@ -294,6 +295,7 @@ private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick:
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
             trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            trip.scarcest?.let { Text(it.seats!!.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             listOfNotNull(trip.permitText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }

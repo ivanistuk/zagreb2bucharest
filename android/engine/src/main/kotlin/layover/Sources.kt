@@ -137,6 +137,7 @@ class FlixBus(private val http: Http) : GroundSource {
                         url = "https://shop.global.flixbus.com/search?departureCity=${from.id}&arrivalCity=${to.id}" +
                             "&rideDate=${depart.format(DOTTED)}&adult=$adults&_locale=en",
                         id = r.textOrNull("uid").orEmpty(),
+                        seats = r["remaining"].obj()?.let { few -> listOf("seats_left_at_price", "seats").mapNotNull { few.number(it)?.toInt() }.filter { it > 0 }.minOrNull() }?.let(::Seats),
                     ) to forSale
                 }
         }
@@ -154,7 +155,7 @@ class FlixBus(private val http: Http) : GroundSource {
         val same = buses.filter { (bus) -> bus.from == now.from && bus.to == now.to && bus.depart.toInstant() == now.depart.toInstant() && bus.off() <= MOST_OFF }
         val nearest = same.minOfOrNull { it.first.off() }
         return same.filter { (bus, forSale) -> forSale && bus.off() == nearest }.map { it.first }.minByOrNull { it.fare }?.let {
-            ride.copy(depart = it.depart.withZoneSameInstant(ride.depart.zone), arrive = it.arrive.withZoneSameInstant(ride.arrive.zone), fare = it.fare, url = it.url, id = (known ?: it).id)
+            ride.copy(depart = it.depart.withZoneSameInstant(ride.depart.zone), arrive = it.arrive.withZoneSameInstant(ride.arrive.zone), fare = it.fare, url = it.url, id = (known ?: it).id, seats = it.seats)
         }
     }
 

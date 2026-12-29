@@ -20,6 +20,7 @@ import layover.Offer
 import layover.OfflineException
 import layover.Recheck
 import layover.Result
+import layover.Seats
 import layover.Segment
 import layover.SourceException
 import layover.Squeeze
@@ -140,7 +141,7 @@ class FormatTest {
 
     @Test
     fun `a change names the airport and warns about separate tickets`() {
-        assertEquals("via Milan Bergamo", Trip(listOf(VIA_BERGAMO), 1).route())
+        assertEquals("via${NBSP}Milan Bergamo", Trip(listOf(VIA_BERGAMO), 1).route())
         assertTrue("are separate tickets" in VIA_BERGAMO.warnings().single() && "Kiwi only helps if" in VIA_BERGAMO.warnings().single())
         assertEquals("direct", Trip(listOf(TO_BANEASA), 1).route())
     }
@@ -168,9 +169,9 @@ class FormatTest {
         assertTrue("you pay for a new one yourself" in both.warnings().single())
         assertEquals("2 flight tickets", Trip(listOf(move, both.copy(together = null)), 2).bookingText(true))
         // Only Wizz Air's own price has the club discount, not Kiwi's.
-        val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 64.0, "Wizz Air")), fare = 108.88)
-        assertEquals("€103" to "2 flight tickets, or €147 with Kiwi", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
-        assertTrue(wizz.togetherText(true, 2)!!.startsWith("€44.12 more"))
+        val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 78.0, "Wizz Air")), fare = 122.88)
+        assertEquals("€117" to "2 flight tickets, or €147 with Kiwi", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
+        assertTrue(wizz.togetherText(true, 2)!!.startsWith("€30.12 more"))
         val direct = Trip(listOf(move, VIA_BERGAMO), 2)
         assertEquals(listOf(null, null), listOf(direct.bookingText(true), VIA_BERGAMO.togetherText(true, 2)))
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 4), at(1, 7), 17.0)
@@ -184,7 +185,7 @@ class FormatTest {
             Leg(Mode.TRANSFER, "BGY", "Bergamo", at(1, 20, 25), at(1, 20, 50), 5.0), Leg(Mode.TRANSFER, "Bergamo", "BGY", at(2, 13), at(2, 13, 25), 5.0),
             flight(hop("Ryanair", "BGY", "OTP", at(2, 15, 25), at(2, 18, 40))), Leg(Mode.TRANSFER, "OTP", "Bucharest", at(2, 19, 10), at(2, 20), 8.0),
         ), 2, listOf(Stay("Bergamo", 1, Duration.ofHours(19))))
-        assertEquals("Ryanair, then Ryanair, via Bergamo", "${trip.summary()}, ${trip.route()}")
+        assertEquals("Ryanair, then Ryanair, via Bergamo", "${trip.summary()}, ${trip.route()}".plain())
         assertEquals(listOf("2 h 10 min until the flight", "30 min to leave the airport", "16 h 10 min in Bergamo", "2 h until the flight", "30 min to leave the airport"),
             (1..5).map { trip.pauseBefore(it)?.plain() })
         assertEquals("1 night in Bergamo", trip.nightsText())
@@ -274,7 +275,7 @@ class FormatTest {
         val leave = Leg(Mode.TRANSFER, "LIS", "Lisbon", at(3, 0, 30), at(3, 1), 20.0, TAXI)
         val onward = Leg(Mode.BUS, "Lisbon", "Coimbra", at(3, 9), at(3, 11, 30), 8.0)
         val trip = Trip(listOf(bus, move, fly, leave, onward), 1, listOf(Stay("Budapest", 1, Duration.ofHours(30)), Stay("Lisbon", 1, Duration.ofHours(9))))
-        assertEquals("Bus, then Ryanair, then bus, via Budapest, Milan Bergamo and Lisbon", "${trip.summary()}, ${trip.route()}")
+        assertEquals("Bus, then Ryanair, then bus, via Budapest, Milan Bergamo and Lisbon", "${trip.summary()}, ${trip.route()}".plain())
         assertEquals("1 night in Budapest and 1 night in Lisbon", trip.nightsText())
         assertEquals(listOf("27 h 15 min in Budapest", "2 h until the flight", "30 min to leave the airport", "8 h in Lisbon"), (1..4).map { trip.pauseBefore(it)?.plain() })
         assertTrue(trip.ticketsText()!!.startsWith("The first bus, the flight and the last bus are separate tickets."))
@@ -295,7 +296,7 @@ class FormatTest {
         ))
         val trip = Trip(listOf(train(false), TO_BANEASA), 1, listOf(Stay("Vienna", 0, Duration.ofHours(4))))
         assertEquals("about €89", trip.priceText(false))
-        assertEquals("Train, then Wizz Air, via Vienna", "${trip.summary()}, ${trip.route()}")
+        assertEquals("Train, then Wizz Air, via Vienna", "${trip.summary()}, ${trip.route()}".plain())
         assertEquals("Night train, 1 change", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })
         assertEquals(emptyList(), train(false).warnings())
         assertEquals("€60", Trip(listOf(TO_BANEASA), 1).priceText(false))
@@ -528,9 +529,12 @@ class FormatTest {
     }
 
     @Test
-    fun `a club discount that may not apply says so`() {
+    fun `a club discount that may not apply says so and isn't in the price`() {
         fun trip(fare: Double) = Trip(listOf(TO_BANEASA.copy(fare = fare)), 2)
-        assertEquals(listOf(null, "Includes €20 club discount, which may not apply", "Includes €20 club discount"), listOf(50.0, 64.0, 78.0).map { trip(it).discountText(true) })
+        assertEquals(listOf(null, "Maybe €20 less with the club", "Includes €20 club discount"), listOf(50.0, 64.0, 78.0).map { trip(it).discountText(true) })
+        assertEquals(listOf("€50", "€64", "€58"), listOf(50.0, 64.0, 78.0).map { trip(it).priceText(true) })
+        assertEquals("Includes €20 club discount, maybe even €40", Trip(listOf(TO_BANEASA.copy(fare = 64.0), TO_BANEASA.copy(fare = 78.0)), 2).discountText(true))
+        assertTrue(trip(64.0).legs[0].discountNote(true, 2)!!.startsWith("Maybe €20 less with the club."))
         assertEquals(listOf(false, true, false), listOf(50.0, 64.0, 78.0).map { trip(it).legs[0].discountNote(true, 2) != null })
         assertEquals(null to null, trip(64.0).let { it.discountText(false) to it.legs[0].discountNote(false, 2) })
     }
@@ -656,7 +660,7 @@ class SavedTripTest {
 
     @Test
     fun `the parts of a text stay whole as long as they fit`() {
-        val text = Form(null, null, "2027-01-08", "2027-01-31", maxRideHours = 7.5f, avoidNight = true).describe()
+        val text = Form(null, null, "2027-01-08", "2027-01-31", maxRideHours = 7.5f, avoidNight = true).describe(set = Form())
         fun pieces(text: String) = text.split(' ').map { it.plain() }
         assertEquals(listOf("Fri 8 Jan – Sun 31 Jan ·", "rides up to 7 h 30 min ·", "not at night"), pieces(text))
         assertEquals(listOf("Fri", "8 Jan", "–", "Sun", "31 Jan ·", "rides", "up", "to", "7 h 30 min ·", "not", "at", "night"), pieces(text.breakable()))
@@ -675,7 +679,30 @@ class SavedTripTest {
         assertEquals("No night on the way, 1 adult", other.optionsTitle())
         assertEquals("Rides up to 5 h · 1 h 45 min at the airport · no trains · not at night · cabin bag", other.optionsText(true).plain())
         assertEquals("Rides up to 5 h · 1 h 45 min at the airport · not at night · cabin bag", other.optionsText(false).plain())
-        assertEquals("Fri 8 Jan – Sun 31 Jan · 0 to 1 night · 2 adults · rides up to 7 h 30 min", form.describe().plain())
+    }
+
+    @Test
+    fun `a recent search says what is different from the options now`() {
+        val set = Form(null, null, "2027-01-08", "2027-01-31", weekendOnly = true, minNights = 0, maxNights = 1, maxRideHours = 7.5f, adults = 2, avoidNight = true)
+        fun text(change: Form.() -> Form) = set.change().describe(set).plain()
+        assertEquals("Fri 8 Jan – Sun 31 Jan", text { this })
+        assertEquals("Fri 15 Jan – Sun 31 Jan · cabin bag", text { copy(start = "2027-01-15", cabinBag = true) })
+        assertEquals("Fri 8 Jan – Sun 31 Jan · any day · 0 to 2 nights · 1 adult", text { copy(weekendOnly = false, maxNights = 2, adults = 1) })
+        assertEquals("Fri 8 Jan – Sun 31 Jan · no night · rides up to 5 h · no trains · also at night", text { copy(maxNights = 0, maxRideHours = 5f, trains = false, avoidNight = false) })
+        val other = set.copy(cabinBag = true, trains = false, avoidNight = false)
+        assertEquals("Fri 8 Jan – Sun 31 Jan · trains · not at night · no cabin bag", set.describe(other).plain())
+        assertEquals("Fri 8 Jan – Sun 31 Jan · weekends", set.describe(set.copy(weekendOnly = false)).plain())
+    }
+
+    @Test
+    fun `few seats at a price are named with what comes after them`() {
+        assertEquals(listOf("Only 1 seat left at this price", "Only 2 seats left at this price"), listOf(Seats(1), Seats(2)).map { it.text() })
+        assertEquals("Only 2 seats left at this price, then about €6 more each", Seats(2, 6.3).fullText(2))
+        assertEquals("Only 2 seats left at this price, then about €6 more", Seats(2, 6.3).fullText(1))
+        assertEquals("Only 3 seats left at this price", Seats(3).fullText(2))
+        // Fewer than you need.
+        assertEquals("Only 1 seat left at this price, so it's about €8 more each", Seats(1, 8.0).fullText(2))
+        assertEquals("Only 1 seat left at this price, not enough for 2", Seats(1).fullText(2))
     }
 
     @Test
@@ -784,6 +811,24 @@ class WatchTest {
     }
 
     @Test
+    fun `a message says when there are fewer seats left at the price`() {
+        val trips = trips(saved(30))
+        fun check(seats: Seats?, fare: Double = 40.0): List<String> {
+            news.clear()
+            val again = trip(30, fare).let { it.copy(legs = it.legs.dropLast(1) + TO_BANEASA.copy(seats = seats)) }
+            answer = { Recheck(again, null) }
+            runBlocking { trips.watch(false, now + Duration.ofDays((++days).toLong())) { _, texts -> news += texts } }
+            return news.toList()
+        }
+        assertEquals(emptyList(), check(null))
+        assertEquals(listOf("Only 4 seats left at this price", "The flight at 18:00 then costs about €6 more each"), check(Seats(4, 6.0)))
+        assertEquals(emptyList(), check(Seats(4, 6.0)))
+        assertEquals(listOf("€124 now, was €114", "Only 2 seats left at this price", "That's for the flight at 18:00"), check(Seats(2), 50.0))
+        assertEquals(emptyList(), check(Seats(3), 50.0) + check(null, 50.0))
+        assertEquals(listOf("Only 1 seat left at this price", "So the flight at 18:00 costs about €8 more each"), check(Seats(1, 8.0), 50.0))
+    }
+
+    @Test
     fun `only watched trips are checked, once a day and until they leave`() = runBlocking {
         answer = { Recheck(it.trip, null) }
         val trips = trips(saved(10, watched = false), saved(20, hoursAgo = 17), saved(30, hoursAgo = 19), saved(40, hoursAgo = null))
@@ -820,10 +865,11 @@ class WatchTest {
 
     @Test
     fun `the club discount counts in a message, too`() = runBlocking {
-        val trips = trips(saved(30))
-        answer = { Recheck(trip(30, 50.0), null) }
+        fun dearer(fare: Double) = trip(30, fare).let { it.copy(legs = it.legs.dropLast(1) + TO_BANEASA.copy(fare = 80.0)) }
+        val trips = trips(saved(30).copy(first = dearer(40.0), trip = dearer(40.0)))
+        answer = { Recheck(dearer(50.0), null) }
         trips.watch(true, now) { _, text -> news += text }
-        assertEquals(listOf("€104 now, was €94"), news)
+        assertEquals(listOf("€124 now, was €114"), news)
     }
 }
 

@@ -226,8 +226,8 @@ class OtherSourcesTest {
         assertTrue("rideDate=05.02.2027" in leg.url)
     }
 
-    private fun ride(start: String, price: Double, status: String = "available", to: String = "s2", end: String = "21:00", id: String? = null) =
-        """{"status":"$status",${if (id != null) "\"uid\":\"$id\"," else ""}"departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
+    private fun ride(start: String, price: Double, status: String = "available", to: String = "s2", end: String = "21:00", id: String? = null, remaining: String = "") =
+        """{"status":"$status",$remaining${if (id != null) "\"uid\":\"$id\"," else ""}"departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
             "arrival":{"date":"2027-02-05T$end:00+01:00","station_id":"$to"},"legs":[{}]${if (status == "available") ""","price":{"total":$price}""" else ""}}"""
 
     private suspend fun saved(id: String?) = FlixBus(http { _, _ -> 200 to day(ride("17:05", 15.0, id = id)) }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single()
@@ -243,6 +243,14 @@ class OtherSourcesTest {
         assertEquals("21:15 9.0", again(ride("17:05", 9.0, end = "21:15"), ride("17:05", 7.0, end = "21:20"), ride("17:10", 8.0))?.let { "${it.arrive.toLocalTime()} ${it.fare}" })
         assertNull(again(ride("17:05", 9.0, end = "21:31"), ride("17:10", 8.0, id = "a")))
         assertNull(FlixBus(http { _, _ -> error("not asked") }).again(Leg(Mode.BUS, "a", "b", START.atStartOfDay(ZAG.zone), START.atTime(5, 0).atZone(ZAG.zone), 9.0), 2))
+    }
+
+    @Test
+    fun `FlixBus says when only a few seats are left at a price or on the bus`() = runBlocking {
+        fun ride(atPrice: Int?, all: Int?) = ride("17:05", 15.0, remaining = """"remaining":{"seats_left_at_price":$atPrice,"seats":$all,"capacity":"high"},""")
+        suspend fun seats(ride: String) = FlixBus(http { _, _ -> 200 to day(ride) }).run { rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single().seats to again(saved(null), 2)?.seats }
+        assertEquals(listOf(Seats(2), Seats(3), Seats(2), null).map { it to it }, listOf(ride(2, null), ride(null, 3), ride(2, 5), ride(null, null)).map { seats(it) })
+        assertNull(saved(null).seats)
     }
 
     @Test

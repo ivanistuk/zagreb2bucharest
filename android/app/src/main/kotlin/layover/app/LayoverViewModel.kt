@@ -337,6 +337,17 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     /** The saved trip that is the same as the [open] one. */
     fun savedAs(open: OpenTrip): SavedTrip? = (open.from?.key ?: open.trip.savedKey(settings.form.cabinBag)).let { key -> savedTrips.find { it.key == key } }
 
+    /** The open trip with how many seats are left at the price of its flights. That takes a few seconds the first time. */
+    suspend fun withSeats(open: OpenTrip): Trip {
+        val left = open.trip.depart.toInstant() <= Instant.now()
+        if (left || open.from?.missing != null) return open.trip
+        val cabinBag = open.from?.cabinBag ?: settings.form.cabinBag
+        return withContext(Dispatchers.Default) { shared.rechecker.withSeats(open.trip, cabinBag, since = open.checked?.start ?: Instant.EPOCH) }.also { counted = it }
+    }
+
+    /** The last trip that the seats were counted for. */
+    private var counted: Trip? = null
+
     /** Saves the open trip, or removes it from the saved ones. */
     fun toggleSaved() {
         val open = openTrip ?: return
@@ -344,7 +355,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         opened = open // with its newest price, which goes from the list with it
         // One that was only just removed comes back with the price it was first saved with.
         if (same != null) trips.remove(same.key)
-        else trips.add(open.from ?: SavedTrip(settings.form.route, open.trip, settings.form.cabinBag, Instant.now(), open.checked?.start))
+        else trips.add(open.from ?: SavedTrip(settings.form.route, counted?.takeIf { it.key() == open.trip.key() } ?: open.trip, settings.form.cabinBag, Instant.now(), open.checked?.start))
     }
 
     /** Whether to send a message when the price of the open trip, which is a saved one, changes. */

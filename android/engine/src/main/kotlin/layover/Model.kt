@@ -65,6 +65,8 @@ data class Leg(
     val together: Offer? = null,
     /** What FlixBus knows a bus by, between these stops. It tells where the bus went if it's moved. */
     val id: String = "",
+    /** Null if there are enough of them at this price, or if it isn't known. For a flight, only a [Rechecker] finds that out. */
+    val seats: Seats? = null,
 ) {
     val duration: Duration get() = Duration.between(depart, arrive)
 
@@ -147,15 +149,16 @@ object WizzClub {
     const val PEOPLE = 2
     const val KIWI_FEE = 5.0 // about what it adds to a flight from EUR 25 to 35, as measured with Ryanair in December 2026
 
-    /** None with a cabin bag: Wizz Air sells it on top, and how much of the price is the fare isn't known. */
-    fun discount(leg: Leg, adults: Int): Double =
-        if (leg.tickets.isNotEmpty()) leg.tickets.sumOf { discount(it, adults) }
-        else if (leg.isWizz && !leg.cabinBag && leg.fare / adults >= FARE_FROM) DISCOUNT * minOf(adults, PEOPLE) else 0.0
+    /** What is certain to come off. */
+    fun discount(leg: Leg, adults: Int): Double = off(leg, adults) { it >= FARE_FROM + KIWI_FEE }
 
-    /** Whether a [discount] was counted that Wizz Air may not give, because its own fare can be a few euros lower than Kiwi's. */
-    fun unsure(leg: Leg, adults: Int): Boolean =
-        if (leg.tickets.isNotEmpty()) leg.tickets.any { unsure(it, adults) }
-        else discount(leg, adults) > 0 && leg.fare / adults < FARE_FROM + KIWI_FEE
+    /** What may come off on top. Wizz Air's own fare can be a few euros lower than Kiwi's, and then it's too low for a discount. */
+    fun maybe(leg: Leg, adults: Int): Double = off(leg, adults) { it >= FARE_FROM && it < FARE_FROM + KIWI_FEE }
+
+    /** None with a cabin bag: Wizz Air sells it on top, and how much of the price is the fare isn't known. */
+    private fun off(leg: Leg, adults: Int, applies: (Double) -> Boolean): Double =
+        if (leg.tickets.isNotEmpty()) leg.tickets.sumOf { off(it, adults, applies) }
+        else if (leg.isWizz && !leg.cabinBag && applies(leg.fare / adults)) DISCOUNT * minOf(adults, PEOPLE) else 0.0
 }
 
 fun Leg.price(adults: Int, wizzClub: Boolean): Double =

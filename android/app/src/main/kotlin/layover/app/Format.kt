@@ -14,6 +14,7 @@ import layover.Airports
 import layover.Leg
 import layover.Mode
 import layover.OfflineException
+import layover.Seats
 import layover.Segment
 import layover.SourceException
 import layover.Squeeze
@@ -136,7 +137,7 @@ fun Trip.route(): String {
         val changes = if (leg.mode == Mode.FLIGHT) leg.segments.zipWithNext { a, _ -> airportName(a.to, a.toCity) } else emptyList()
         changes + listOfNotNull(stays.getOrNull(i)?.city)
     }
-    return if (places.isEmpty()) main.first().changesText() else "via " + places.distinct().let { all ->
+    return if (places.isEmpty()) main.first().changesText() else "via$NBSP" + places.distinct().let { all ->
         if (all.size == 1) all[0] else all.dropLast(1).joinToString(", ") + " and " + all.last()
     }
 }
@@ -325,16 +326,39 @@ fun Trip.bookingText(club: Boolean): String? {
     return "${flight.tickets.size} flight tickets" + if (together == null) "" else ", or ${if (estimated) "about " else ""}${euros(together)} with Kiwi"
 }
 
-/** "Includes €20 club discount", or null when there's none. */
+/** "Includes €20 club discount", or "Maybe €20 less with the club" if that isn't certain and so not in the price. Null when there's none. */
 fun Trip.discountText(club: Boolean): String? {
-    val saved = if (club) legs.sumOf { WizzClub.discount(it, adults) } else 0.0
-    return if (saved > 0) "Includes ${euros(saved)} club discount" + if (legs.any { WizzClub.unsure(it, adults) }) ", which may not apply" else "" else null
+    if (!club) return null
+    val (sure, maybe) = legs.sumOf { WizzClub.discount(it, adults) } to legs.sumOf { WizzClub.maybe(it, adults) }
+    return when {
+        sure > 0 -> "Includes ${euros(sure)} club discount" + if (maybe > 0) ", maybe even ${euros(sure + maybe)}" else ""
+        maybe > 0 -> "Maybe ${euros(maybe)} less with the club"
+        else -> null
+    }
 }
 
-/** Why the club discount may not apply, or null when that's not in doubt. */
-fun Leg.discountNote(club: Boolean, adults: Int): String? =
-    if (club && WizzClub.unsure(this, adults)) "The club discount needs a Wizz Air fare of at least €29.99 per person. Kiwi's price is only just above that, " +
-        "and Wizz Air's own may be lower. Check it on Wizz Air's site before you count on the discount." else null
+/** Why the club discount may apply but isn't in the price, or null when that's not in doubt. */
+fun Leg.discountNote(club: Boolean, adults: Int): String? {
+    val maybe = if (club) WizzClub.maybe(this, adults) else 0.0
+    return if (maybe > 0) "Maybe ${euros(maybe)} less with the club. That needs a Wizz Air fare of at least €29.99 per person. Kiwi's price is only just above that, " +
+        "and Wizz Air's own may be lower. Its site shows which it is." else null
+}
+
+/** "Only 2 seats left at this price" */
+fun Seats.text(): String = "Only ${if (left == 1) "1 seat" else "$left seats"} left at this price"
+
+/** "about €6 more each", or null if that isn't known. */
+fun Seats.moreText(adults: Int): String? = more?.let { "about ${euros(it)} more" + if (adults > 1) " each" else "" }
+
+/** "Only 2 seats left at this price, then about €6 more each", or ", so it's about €8 more each" if that's fewer than you need. */
+fun Seats.fullText(adults: Int): String {
+    val price = moreText(adults)
+    return text() + when {
+        left < adults -> if (price != null) ", so it's $price" else ", not enough for $adults"
+        price != null -> ", then $price"
+        else -> ""
+    }
+}
 
 /** Wizz Air's own booking page. The club discount only counts there, not on Kiwi. */
 fun Leg.wizzUrl(adults: Int): String =
@@ -432,16 +456,16 @@ fun nightsLabel(low: Int, high: Int) = when {
 
 fun hoursLabel(hours: Float) = Duration.ofMinutes((hours * 60).toLong()).short()
 
-/** What sets a recent search apart. */
-fun Form.describe(): String = listOf(
+/** The dates of a recent search, and what else is different from the one that's [set] now: "Fri 8 Jan – Sun 31 Jan · 0 to 2 nights" */
+fun Form.describe(set: Form): String = listOf(
     "${startDate.short()} – ${endDate.short()}",
-    if (weekendOnly) "weekends" else null,
-    if (maxNights > 0) nightsLabel(minNights, maxNights) else null,
-    if (adults > 1) people(adults) else null,
-    if (maxRideHours != 5f) "rides up to ${hoursLabel(maxRideHours)}" else null,
-    if (!trains) "no trains" else null,
-    if (avoidNight) "not at night" else null,
-    if (cabinBag) "cabin bag" else null,
+    if (weekendOnly == set.weekendOnly) null else if (weekendOnly) "weekends" else "any day",
+    if (minNights == set.minNights && maxNights == set.maxNights) null else if (maxNights == 0) "no night" else nightsLabel(minNights, maxNights),
+    if (adults == set.adults) null else people(adults),
+    if (maxRideHours == set.maxRideHours) null else "rides up to ${hoursLabel(maxRideHours)}",
+    if (trains == set.trains) null else if (trains) "trains" else "no trains",
+    if (avoidNight == set.avoidNight) null else if (avoidNight) "not at night" else "also at night",
+    if (cabinBag == set.cabinBag) null else if (cabinBag) "cabin bag" else "no cabin bag",
 ).inOneLine()
 
 /** "0 to 1 night on the way, 2 adults" */

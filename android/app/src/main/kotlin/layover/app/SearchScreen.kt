@@ -88,6 +88,7 @@ import kotlinx.coroutines.delay
 import layover.City
 import layover.Query
 import layover.SourceException
+import layover.scarcest
 
 private enum class Picking { FROM, TO, DATES }
 
@@ -180,7 +181,7 @@ private fun SearchForm(model: LayoverViewModel, onPick: (Picking) -> Unit) {
             searches.forEachIndexed { i, search ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
                 Row(Modifier.clickable(role = Role.Button) { model.start(search) }) {
-                    Field(null, search.route, search.describe(), Modifier.weight(1f))
+                    Field(null, search.route, search.describe(set = form), Modifier.weight(1f))
                     if (i < watched.size) Box(Modifier.padding(top = 12.dp, end = 16.dp)) { Bell(MaterialTheme.colorScheme.onSurfaceVariant, "You get a message when it gets cheaper") }
                 }
             }
@@ -331,7 +332,7 @@ private const val FEW_SAVED = 3
 private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Instant, picture: Boolean, route: Boolean, onClick: () -> Unit) {
     val trip = saved.trip
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val news = trip.leftText(now) ?: saved.news(club)
+    val news = trip.leftText(now)?.let(::listOf) ?: listOfNotNull(saved.news(club), trip.scarcest?.seats?.text().takeIf { saved.missing == null })
     val prices = saved.history()
     if (!picture) return Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -341,7 +342,7 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
             Text(trip.whenText(), style = MaterialTheme.typography.titleMedium)
             if (route) Text(saved.route, style = MaterialTheme.typography.bodyMedium)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
-            news?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            news.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
         }
         if (watched) Bell(muted)
         if (saved.missing == null) Column(horizontalAlignment = Alignment.End) {
@@ -361,7 +362,7 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
                 if (watched) Bell(muted)
             }
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
-            news?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            news.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
         }
     }
 }
