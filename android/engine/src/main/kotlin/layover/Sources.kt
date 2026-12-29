@@ -1,5 +1,6 @@
 package layover
 
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -37,7 +38,7 @@ interface GroundSource {
     suspend fun reachable(city: City): List<City>
     suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg>
 
-    /** A [ride] from an earlier search at its price now, or null if it isn't for sale any more. */
+    /** A [ride] from an earlier search at its price now, and at its new times if it was moved. Null if it isn't for sale any more. */
     suspend fun again(ride: Leg, adults: Int): Leg?
 }
 
@@ -56,6 +57,9 @@ interface FlightSource {
 
     /** What the flights of this [leg] cost in one booking, or null if it isn't for sale like that. */
     suspend fun together(leg: Leg, q: Query): Offer?
+
+    /** The flights of a [leg] from an earlier search as they're sold in one booking now, at their new times if they were moved within the day. */
+    suspend fun again(leg: Leg, q: Query): Leg?
 }
 
 interface FareFinder {
@@ -107,7 +111,10 @@ class FlixBus(private val http: Http) : GroundSource {
             }
         }
 
-    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> =
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> = listed(from, to, day, adults).filter { it.second }.map { it.first }
+
+    /** The buses of a day, with whether they are for sale. Sold-out ones stay in FlixBus' list. */
+    private suspend fun listed(from: City, to: City, day: LocalDate, adults: Int): List<Pair<Leg, Boolean>> =
         http.get("$API/search/service/v4/search", mapOf(
             "from_city_id" to from.id, "to_city_id" to to.id, "departure_date" to day.format(DOTTED),
             "products" to """{"adult":$adults}""", "currency" to "EUR", "locale" to "en",
@@ -116,9 +123,8 @@ class FlixBus(private val http: Http) : GroundSource {
             val stations = root["stations"].obj()
             fun station(id: String, other: String) = stations?.get(id).obj()?.textOrNull("name") ?: other
             root.list("trips").flatMap { it.jsonObject["results"].obj()?.values.orEmpty() }.map { it.jsonObject }
-                .filter { it.textOrNull("status") == "available" }
                 .map { r ->
-                    val price = r.getValue("price").jsonObject
+                    val forSale = r.textOrNull("status") == "available"
                     val departure = r.getValue("departure").jsonObject
                     val arrival = r.getValue("arrival").jsonObject
                     val depart = local(departure.text("date"), from)
@@ -126,11 +132,11 @@ class FlixBus(private val http: Http) : GroundSource {
                         Mode.BUS,
                         station(departure.text("station_id"), from.name), station(arrival.text("station_id"), to.name),
                         depart, local(arrival.text("date"), to),
-                        price.number("total_with_platform_fee") ?: price.getValue("total").jsonPrimitive.double,
+                        if (forSale) r.getValue("price").jsonObject.let { it.number("total_with_platform_fee") ?: it.getValue("total").jsonPrimitive.double } else 0.0,
                         "FlixBus", changes = r.list("legs").size - 1,
                         url = "https://shop.global.flixbus.com/search?departureCity=${from.id}&arrivalCity=${to.id}" +
                             "&rideDate=${depart.format(DOTTED)}&adult=$adults&_locale=en",
-                    )
+                    ) to forSale
                 }
         }
 
@@ -139,8 +145,13 @@ class FlixBus(private val http: Http) : GroundSource {
         fun city(key: String, stop: String) = link?.queryParameter(key)?.let { City(it, stop, "", 0.0, 0.0) }
         val from = city("departureCity", ride.from) ?: return null
         val to = city("arrivalCity", ride.to) ?: return null
-        fun Leg.key() = listOf(this.from, this.to, depart.toInstant(), arrive.toInstant())
-        return rides(from, to, ride.depart.toLocalDate(), adults).filter { it.key() == ride.key() }.minByOrNull { it.fare }?.let { ride.copy(fare = it.fare) }
+        fun Leg.off(other: Leg) = listOf(depart to other.depart, arrive to other.arrive).map { (a, b) -> Duration.between(a, b).abs() }
+        // One that was moved isn't listed at its old time any more, not even as sold out. FlixBus has no number to know it by.
+        val near = listed(from, to, ride.depart.toLocalDate(), adults)
+            .filter { (bus) -> bus.from == ride.from && bus.to == ride.to && ride.off(bus).all { it <= MOST_MOVED } }
+        val nearest = near.map { ride.off(it.first) }.minWithOrNull(compareBy({ it[0] }, { it[1] })) ?: return null
+        return near.filter { (bus, forSale) -> forSale && ride.off(bus) == nearest }.map { it.first }.minByOrNull { it.fare }
+            ?.let { ride.copy(depart = it.depart.withZoneSameInstant(ride.depart.zone), arrive = it.arrive.withZoneSameInstant(ride.arrive.zone), fare = it.fare, url = it.url) }
     }
 
     private fun position(c: JsonObject): Pair<Double, Double> {
@@ -156,6 +167,7 @@ class FlixBus(private val http: Http) : GroundSource {
 
     private companion object {
         const val API = "https://global.api.flixbus.com"
+        val MOST_MOVED: Duration = Duration.ofMinutes(30) // anything further away is rather another bus
     }
 }
 
@@ -216,12 +228,20 @@ class Kiwi(private val http: Http) : FlightSource {
             .distinctBy { Triple(it.from, it.number, it.depart) }
     }
 
-    override suspend fun together(leg: Leg, q: Query): Offer? {
+    override suspend fun together(leg: Leg, q: Query): Offer? = onDay(leg, q, leg.depart.hour).find { it.flights == leg.flights }?.let { Offer(it.fare, it.url) }
+
+    override suspend fun again(leg: Leg, q: Query): Leg? = onDay(leg, q, leg.depart.hour).find { it.flights == leg.flights }
+        ?: onDay(leg, q).filter { it.sameNumbers(leg) }.minByOrNull { Duration.between(leg.depart, it.depart).abs() }
+
+    /** What Kiwi sells on the day of a [leg] on its route, or only what leaves in that [hour] or the next. */
+    private suspend fun onDay(leg: Leg, q: Query, hour: Int? = null): List<Leg> {
         val day = leg.depart.toLocalDate()
-        val ends = listOf(leg.from, leg.to).map { listOf(Airports[it] ?: return null) }
-        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via = leg.segments.dropLast(1).map { it.to }, hour = leg.depart.hour)
-            .firstOrNull { it.flights == leg.flights }?.let { Offer(it.fare, it.url) }
+        val ends = listOf(leg.from, leg.to).map { listOf(Airports[it] ?: return emptyList()) }
+        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via = leg.segments.dropLast(1).map { it.to }, hour = hour)
     }
+
+    /** Whether these flights have the same numbers as the [others], whatever their times. */
+    private fun Leg.sameNumbers(others: Leg) = segments.none { it.number.isEmpty() } && segments.map { Triple(it.number, it.from, it.to) } == others.segments.map { Triple(it.number, it.from, it.to) }
 
     private suspend fun search(
         from: List<Airport>, to: List<Airport>, start: LocalDate, end: LocalDate, q: Query, changes: Int, sort: String, via: List<String> = emptyList(),
@@ -351,9 +371,10 @@ class Ryanair(private val http: Http) : FareFinder {
         if (price == null || flag("soldOut") || flag("unavailable")) return null
         val depart = LocalDateTime.parse(fare.text("departureDate")).atZone(from.zone)
         val arrive = LocalDateTime.parse(fare.text("arrivalDate")).atZone(to.zone)
+        val number = fare.textOrNull("flightNumber").orEmpty() // only when asked for single flights
         return Leg(
-            Mode.FLIGHT, from.iata, to.iata, depart, arrive, price * adults, "Ryanair",
-            segments = listOf(Segment("Ryanair", "", from.iata, to.iata, from.city, to.city, depart, arrive)),
+            Mode.FLIGHT, from.iata, to.iata, depart, arrive, price * adults, "Ryanair", number,
+            segments = listOf(Segment("Ryanair", number, from.iata, to.iata, from.city, to.city, depart, arrive)),
             url = "https://www.ryanair.com/gb/en/trip/flights/select?adults=$adults&teens=0&children=0&infants=0" +
                 "&dateOut=${depart.toLocalDate()}&isReturn=false&originIata=${from.iata}&destinationIata=${to.iata}",
         )

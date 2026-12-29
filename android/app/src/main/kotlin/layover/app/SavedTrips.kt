@@ -48,11 +48,11 @@ class SavedTrips(saved: List<SavedTrip>, private val save: (List<SavedTrip>) -> 
      * Asks for the prices of the watched trips that weren't checked for [DAILY]. Then it can [tell] what's new about them
      * since you last saw them. A trip that couldn't be checked has its turn the next time.
      */
-    suspend fun watch(club: Boolean, now: Instant, tell: (SavedTrip, String) -> Unit) {
+    suspend fun watch(club: Boolean, now: Instant, tell: (SavedTrip, List<String>) -> Unit) {
         each(now - RECENT, { it.watched && it.isDue(now, now - DAILY) }) { before, again ->
             val after = before.with(again, now).copy(known = before.known ?: before.trip)
-            val news = after.newsSince(before, club) ?: return@each after
-            after.copy(known = null).also { tell(it, news) }
+            val news = after.newsSince(before, club)
+            if (news.isEmpty()) after else after.copy(known = null).also { tell(it, news) }
         }
     }
 

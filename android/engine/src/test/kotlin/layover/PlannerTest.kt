@@ -56,6 +56,7 @@ private class FakeGround(val rides: List<Leg>, val error: SourceException? = nul
 private class FakeFlights(val legs: List<Leg>, val error: SourceException? = null, val offer: Offer? = null) : FlightSource {
     val priced = mutableListOf<Leg>()
     override suspend fun together(leg: Leg, q: Query) = offer.also { priced += leg }
+    override suspend fun again(leg: Leg, q: Query) = together(leg, q)?.let { leg.copy(fare = it.fare, url = it.url) }
     override suspend fun direct(from: List<Airport>, to: List<Airport>, q: Query, varyOrigins: Boolean): List<Leg> {
         if (error != null) throw error
         return cheapest(from, to, q)
@@ -418,6 +419,7 @@ class PlannerTest {
             override suspend fun cheapestOfOthers(from: List<Airport>, to: List<Airport>, q: Query) = emptyList<Leg>()
             override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = emptyList<Leg>()
             override suspend fun together(leg: Leg, q: Query) = null
+            override suspend fun again(leg: Leg, q: Query) = null
         }
         assertTrue(Planner(FakeGround(rides), elsewhere, FakeFares()).search(query()).trips.isEmpty())
     }
@@ -819,7 +821,7 @@ class RecheckTest {
         for (fares in listOf(emptyList(), listOf(there, onward.copy(fare = 99.0)))) {
             // Kiwi's price is for both flights here, but the fake one also gives it for a single one.
             val flights = object : FlightSource by FakeFlights(emptyList()) {
-                override suspend fun together(leg: Leg, q: Query) = Offer(130.0, "kiwi").takeIf { leg.segments.size == 2 }
+                override suspend fun again(leg: Leg, q: Query) = leg.copy(fare = 130.0, url = "kiwi").takeIf { leg.segments.size == 2 }
             }
             val one = Rechecker(FakeGround(emptyList()), flights, FakeFares(others = fares)).check(trip(tickets), cabinBag = false, since)
             assertEquals(tickets.copy(fare = 130.0, url = "kiwi", tickets = emptyList(), together = null), one.trip.legs.single())
@@ -830,9 +832,58 @@ class RecheckTest {
     }
 
     @Test
+    fun `a moved bus or flight takes the way to the airport along`() = runTest {
+        val later = direct.copy(depart = at(FRIDAY, "18:25"), arrive = at(FRIDAY, "19:50"), fare = 33.0)
+        val end = Leg(Mode.TRANSFER, "BBU", "Bucharest", at(FRIDAY, "20:00"), at(FRIDAY, "20:30"), 2.0)
+        val before = Trip(listOf(bus, transfer, direct, end), 2, listOf(Stay("Budapest", 0, Duration.ofHours(2))), listOf(Squeeze("BUD", Duration.ofMinutes(300), Duration.ofMinutes(310), change = false)))
+        val flights = object : FlightSource by FakeFlights(emptyList()) {
+            override suspend fun again(leg: Leg, q: Query) = later
+        }
+        suspend fun check(ride: Leg) = Rechecker(FakeGround(listOf(ride)).let { all -> object : GroundSource by all { override suspend fun again(ride: Leg, adults: Int) = all.rides.single() } }, flights, FakeFares())
+            .check(before, cabinBag = false, since).also { assertEquals(null, it.missing) }.trip
+        fun times(trip: Trip) = trip.legs.joinToString(" ") { "${it.depart.toLocalTime()}-${it.arrive.toLocalTime()}" }
+        val now = check(bus.copy(depart = at(FRIDAY, "07:40"), arrive = at(FRIDAY, "12:35")))
+        assertEquals("07:40-12:35 12:35-13:15 18:25-19:50 20:20-20:50", times(now))
+        assertEquals(33.0, now.legs[2].fare)
+        // The bus is 15 minutes later there and the flight leaves 25 minutes later. That's enough time again.
+        assertEquals(Duration.ofMinutes(130) to emptyList(), now.stays.single().time to now.squeezes)
+        assertEquals(emptyList(), now.missed(before))
+        assertEquals("16:20-17:00", times(check(bus.copy(arrive = at(FRIDAY, "16:20")))).split(" ")[1])
+        val late = check(bus.copy(arrive = at(FRIDAY, "17:00")))
+        assertEquals(listOf(Wait(late.legs[2], Duration.ofMinutes(45), change = false)), late.missed(before))
+        assertEquals(emptyList(), late.missed(late)) // it was like that when it was saved
+        // After a night in the city, you leave for the airport in time for the flight.
+        val rested = Trip(listOf(bus(FRIDAY.minusDays(1), "07:30", "12:20"), transfer.copy(depart = at(FRIDAY, "15:20"), arrive = at(FRIDAY, "16:00")), direct), 2)
+        assertEquals("07:30-12:20 15:45-16:25 18:25-19:50", times(rested.moved(listOf(rested.legs[0], rested.legs[1], later))))
+    }
+
+    @Test
+    fun `flights booked one by one are each found at their new time`() = runTest {
+        fun numbered(leg: Leg, number: String) = leg.copy(number = number, segments = leg.segments.map { it.copy(number = number) })
+        val earlier = numbered(single("BGY", "OTP", FRIDAY, "12:55", "16:05", 50.0), "FR2")
+        // Kiwi knows where it went, and Ryanair is asked for its price at that time.
+        val flights = object : FlightSource by FakeFlights(emptyList()) {
+            override suspend fun again(leg: Leg, q: Query) = earlier.copy(fare = 70.0).takeIf { leg.from == "BGY" }
+        }
+        val fares = FakeFares(others = listOf(numbered(there, "FR1"), earlier.copy(fare = 48.0)))
+        val now = Rechecker(FakeGround(emptyList()), flights, fares).check(trip(tickets), cabinBag = false, since)
+        assertEquals(listOf("ZAG-BGY 11:00", "BGY-OTP 14:00", "BGY-OTP 12:55"), fares.asked)
+        val leg = now.trip.legs.single()
+        assertEquals(booked(listOf(numbered(there, "FR1"), earlier.copy(fare = 48.0))), leg)
+        assertEquals(null to "FR1 + FR2", now.missing to leg.number)
+        // 40 minutes are left to change, which was an hour and three quarters.
+        assertEquals(Duration.ofMinutes(40), now.trip.squeezes.first().time)
+        assertEquals(listOf(Wait(leg.tickets[1], Duration.ofMinutes(40), change = true)), now.trip.missed(trip(tickets)))
+        // The trip as it was saved learns the number of the flight, so that it can be found the next time.
+        val saved = trip(tickets).numbered(now.trip)
+        assertEquals("FR1 + FR2" to listOf("FR1", "FR2"), saved.legs.single().let { it.number to it.tickets.map { t -> t.segments.single().number } })
+        assertEquals(tickets.depart to 90.0, saved.legs.single().let { it.depart to it.fare })
+    }
+
+    @Test
     fun `older prices don't pass for new ones`() = runTest {
         fun checker(note: (PriceCheck) -> Unit) = Rechecker(FakeGround(listOf(bus)), object : FlightSource by FakeFlights(emptyList()) {
-            override suspend fun together(leg: Leg, q: Query) = Offer(30.0, "").also { note(currentCoroutineContext()[PriceCheck]!!) }
+            override suspend fun again(leg: Leg, q: Query) = leg.copy(fare = 30.0).also { note(currentCoroutineContext()[PriceCheck]!!) }
         }, FakeFares())
         val trip = Trip(listOf(bus, transfer, direct), 2)
         val later = since.plusSeconds(60)
@@ -854,6 +905,57 @@ class RecheckTest {
         assertTrue(old != text)
         assertEquals("Budapest" to "", Json.decodeFromString<Trip>(old).stays.single().let { it.city to it.country })
         assertFailsWith<SerializationException> { Json.decodeFromString<Trip>(text.replace("PT19H", "19 hours")) }
+    }
+}
+
+/** Changing planes in the UK takes a travel permit and more time. */
+class UkTest {
+    private val there = fly("ZAG", "STN", "08:00", "09:20")
+    private fun onward(start: String, from: String = "STN") = fly(from, "OTP", start, "20:00", 30.0)
+    private fun trip(vararg legs: Leg) = Trip(legs.toList(), 2)
+
+    /** With the local time at each airport. */
+    private fun fly(from: String, to: String, start: String, end: String, price: Double = 20.0, carrier: String = "Ryanair"): Leg {
+        fun local(airport: String, time: String) = FRIDAY.atTime(LocalTime.parse(time)).atZone(Airports[airport]!!.zone)
+        val segment = Segment(carrier, "", from, to, "", "", local(from, start), local(to, end))
+        return Leg(Mode.FLIGHT, from, to, segment.depart, segment.arrive, price, carrier, segments = listOf(segment))
+    }
+
+    @Test
+    fun `a trip through the UK includes a travel permit for each`() {
+        val both = booked(listOf(there, onward("14:00")))
+        assertEquals(listOf(98.0, there.arrive), trip(both).let { listOf(it.price(false), it.ukEntry) })
+        // Also in one booking of an airline that doesn't look after connections, and with a night or a bus in between.
+        for (trip in listOf(trip(both.copy(tickets = emptyList())), trip(there, onward("14:00")), trip(there, bus(FRIDAY, "12:00", "20:00", 30.0)))) assertEquals(98.0, trip.price(false))
+        // Whoever starts or ends there needs one anyway, or none.
+        for (leg in listOf(there, onward("14:00"))) assertEquals(leg.fare to null, trip(leg).let { it.price(false) to it.ukEntry })
+        assertEquals(0.0, trip(booked(listOf(fly("ZAG", "BGY", "08:00", "09:20"), fly("BGY", "OTP", "14:00", "17:00")))).ukPermits)
+    }
+
+    @Test
+    fun `at Heathrow, one booking needs none`() {
+        fun via(airport: String, carrier: String) = booked(listOf(fly("ZAG", airport, "08:00", "09:20", 20.0, carrier), fly(airport, "OTP", "12:00", "17:00", 30.0, carrier))).copy(tickets = emptyList())
+        assertEquals(listOf(0.0, 48.0, 48.0), listOf(via("LHR", "British Airways"), via("LGW", "British Airways"), via("MAN", "Ryanair")).map { trip(it).ukPermits })
+    }
+
+    @Test
+    fun `half an hour more is needed for passport control`() {
+        val q = query { copy(airportMinutes = 60) }
+        fun fits(start: String, airport: String, q: Query) = booked(listOf(fly("ZAG", airport, "08:00", "09:20"), onward(start, airport))).leavesTime(q)
+        assertEquals(listOf(true, false, true), listOf(fits("10:35", "BGY", q), fits("11:04", "STN", q), fits("11:05", "STN", q)))
+        assertTrue(fits("10:20", "STN", q.tight))
+        assertEquals(Duration.ofMinutes(105), Planner.squeezes(trip(Leg(Mode.TRANSFER, "Zagreb", "ZAG", at(FRIDAY, "06:00"), at(FRIDAY, "07:00"), 1.0), booked(listOf(there, onward("10:30")))), q).single().usual)
+    }
+
+    @Test
+    fun `flights through the UK aren't looked at before cheaper ones`() = runTest {
+        val through = booked(listOf(there, onward("14:00"))).copy(tickets = emptyList(), url = "kiwi")
+        val other = booked(listOf(fly("ZAG", "BGY", "08:05", "09:20", 30.0), fly("BGY", "OTP", "14:00", "20:00", 40.0))).copy(tickets = emptyList(), url = "kiwi")
+        assertEquals(listOf("BGY", "STN"), Planner.shortlist(listOf(through, other).map { Candidate(it) }, query { copy(adults = 2) }).map { it.flight.segments.first().to })
+        assertEquals("STN", Planner.shortlist(listOf(through, other).map { Candidate(it) }, query { copy(origin = ZAGREB.copy(country = "GB"), adults = 2) }).first().flight.segments.first().to)
+        // Nor is one worth a search if the permits make it dearer than all the others.
+        fun worth(q: Query) = Planner.couldBeat(Candidate(through), listOf(trip(70.0, 1)), q)
+        assertEquals(listOf(false, true), listOf(ZAGREB, ZAGREB.copy(country = "GB")).map { worth(query { copy(origin = it, adults = 2) }) })
     }
 }
 

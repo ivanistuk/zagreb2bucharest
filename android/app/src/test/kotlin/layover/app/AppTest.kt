@@ -341,6 +341,35 @@ class FormatTest {
     }
 
     @Test
+    fun `a change of less than two hours stands on the card`() {
+        fun texts(leg: Leg, vararg squeezes: Squeeze) = Trip(listOf(leg), 1, squeezes = squeezes.toList()).changeTexts().map { it.plain() }
+        assertEquals(listOf("1 h 50 min to change at Milan Bergamo airport"), texts(VIA_BERGAMO))
+        // Unless it's said already, and why it's too little.
+        assertEquals(emptyList(), texts(VIA_BERGAMO, Squeeze("BGY", Duration.ofMinutes(110), Duration.ofMinutes(135), change = true)))
+        fun later(airport: String, hour: Int) = flight(VIA_BERGAMO.segments[0], hop("Ryanair", airport, "OTP", at(1, hour, 55), at(2, 1)))
+        assertEquals(listOf(emptyList(), emptyList(), listOf("1 h to change from Milan Bergamo to Milan Malpensa airport")), listOf(texts(TO_BANEASA), texts(later("BGY", 21)), texts(later("MXP", 20))))
+        assertEquals(listOf("Change here: 1 h 50 min", "The next one leaves before you get here"), listOf(at(1, 21, 45), at(1, 19, 50)).map { changeText(at(1, 19, 55), it).plain() })
+    }
+
+    @Test
+    fun `a trip through the UK says what the travel permits cost`() {
+        val london = ZoneId.of("Europe/London")
+        val hops = VIA_BERGAMO.segments.let { (a, b) -> listOf(a.copy(to = "STN", arrive = a.arrive.withZoneSameInstant(london)), b.copy(from = "STN", depart = b.depart.withZoneSameInstant(london))) }
+        fun trip(adults: Int) = Trip(listOf(flight(*hops.toTypedArray())), adults)
+        assertEquals("€108" to "Includes about €48 for UK travel permits", trip(2).let { it.priceText(false) to it.permitText() })
+        assertEquals("€84" to "Includes about €24 for a UK travel permit", trip(1).let { it.priceText(false) to it.permitText() })
+        assertTrue("£20 each" in trip(2).ukText() && "you pay about €48 less" in trip(2).ukText())
+        assertTrue("\nIncludes about €48 for UK travel permits\n" in trip(2).shareText("Zagreb → Bucharest", false, null))
+        assertNull(Trip(listOf(VIA_BERGAMO), 2).permitText())
+    }
+
+    @Test
+    fun `the price of a train with a change is for the whole ride`() {
+        val train = Leg(Mode.TRAIN, "Zagreb", "Wien Hbf", at(2, 7), at(2, 14, 5), 58.0, changes = 1)
+        assertEquals("The price is for the whole ride, 7 h 5 min with 1 change", train.wholeText().plain())
+    }
+
+    @Test
     fun `a weekend is as short as possible`() {
         fun text(from: LocalDate, days: Long) = (from..from.plusDays(days)).text().plain()
         assertEquals(listOf("8–10 Jan", "10 Jan", "30 Jan – 1 Feb"), listOf(text(LocalDate.of(2027, 1, 8), 2), text(LocalDate.of(2027, 1, 10), 0), text(LocalDate.of(2027, 1, 30), 2)))
@@ -528,6 +557,35 @@ class SavedTripTest {
     }
 
     @Test
+    fun `a saved trip says what was moved and what you'd miss because of that`() {
+        fun news(vararg legs: Leg) = saved.with(Recheck(trip.copy(legs = legs.toList()), time), time).news(false)?.plain()
+        fun moved(ride: Leg, depart: ZonedDateTime = ride.depart, arrive: ZonedDateTime = ride.arrive) = ride.copy(depart = depart, arrive = arrive, segments = ride.segments.map { it.copy(depart = depart, arrive = arrive) })
+        val later = moved(TO_BANEASA, at(2, 18, 25), at(2, 20, 25))
+        assertEquals("The flight at 18:00 now leaves at 18:25", news(bus, transfer, later))
+        assertEquals("The bus at 07:30 now leaves at 07:20. The flight at 18:00 now leaves at 18:25. Was €114 when you saved it", news(moved(bus, at(2, 7, 20)).copy(fare = 52.0), transfer, later))
+        assertEquals("The flight at 18:00 now leaves at Wed 3 Feb, 00:10", news(bus, transfer, moved(TO_BANEASA, at(3, 0, 10), at(3, 2, 10))))
+        // A few minutes only matter when something leaves.
+        assertNull(news(moved(bus, arrive = at(2, 12, 29)), transfer, TO_BANEASA))
+        assertEquals("The bus at 07:30 now arrives at 12:30", news(moved(bus, arrive = at(2, 12, 30)), transfer, TO_BANEASA))
+        assertEquals("The flight at 18:00 now lands at 20:15", news(bus, transfer, moved(TO_BANEASA, arrive = at(2, 20, 15))))
+        // The way to the airport ends at 15:39.
+        assertEquals("The flight at 18:00 now leaves at 16:20. That leaves only 41 min to catch the flight at 16:20, so you'd probably miss it", news(bus, transfer, moved(TO_BANEASA, at(2, 16, 20), at(2, 18, 20))))
+        assertEquals("The flight at 18:00 now leaves at 15:30. You'd miss the flight at 15:30, as it leaves before you can be there", news(bus, transfer, moved(TO_BANEASA, at(2, 15, 30), at(2, 17, 30))))
+        // Of two flights, only the one that was moved.
+        val two = Trip(listOf(VIA_BERGAMO), 1)
+        val second = flight(VIA_BERGAMO.segments[0], VIA_BERGAMO.segments[1].copy(depart = at(1, 22, 10)))
+        assertEquals(listOf("The flight at 21:45 now leaves at 22:10"), two.copy(legs = listOf(second)).movesSince(two))
+        assertEquals(emptyList(), two.movesSince(two))
+    }
+
+    @Test
+    fun `a saved trip learns the numbers of its flights`() {
+        val named = TO_BANEASA.copy(number = "W43292", segments = TO_BANEASA.segments.map { it.copy(number = "W43292") })
+        val after = saved.with(Recheck(trip.copy(legs = listOf(bus, transfer, named)), time), time)
+        assertEquals("W43292" to saved.key, after.first.legs.last().number to after.key)
+    }
+
+    @Test
     fun `a saved trip is known by its rides and flights, not by its price or the way to the airport`() {
         val later = Trip(listOf(bus.copy(fare = 90.0), transfer.copy(depart = at(2, 14)), TO_BANEASA), 2)
         assertEquals(saved.key, later.savedKey(false))
@@ -615,13 +673,29 @@ class WatchTest {
         fun check(fare: Double, missing: Leg?): List<String> {
             news.clear()
             answer = { Recheck(trip(30, fare), null, missing) }
-            runBlocking { trips.watch(false, now + Duration.ofDays((++days).toLong())) { trip, text -> news += "$text: ${trip.about().plain()}" } }
+            runBlocking { trips.watch(false, now + Duration.ofDays((++days).toLong())) { trip, texts -> news += texts.map { "$it: ${trip.about().plain()}" } } }
             return news.toList()
         }
         assertEquals(listOf("Not for sale any more: Zagreb → Bucharest, Tue 2 Feb, the bus at 07:30"), check(40.0, bus(30)))
         assertEquals(emptyList(), check(40.0, bus(30)))
         assertEquals(listOf("For sale again, at €114: Zagreb → Bucharest, Tue 2 Feb"), check(40.0, null))
         assertEquals(emptyList(), check(40.0, null))
+    }
+
+    @Test
+    fun `a message says once when something is moved`() {
+        val trips = trips(saved(30))
+        fun check(minute: Int, fare: Double = 40.0): List<String> {
+            news.clear()
+            answer = { Recheck(trip(minute, fare), null) }
+            runBlocking { trips.watch(false, now + Duration.ofDays((++days).toLong())) { _, texts -> news += texts } }
+            return news.toList()
+        }
+        assertEquals(emptyList(), check(30))
+        assertEquals(listOf("The bus at 07:30 now leaves at 07:40"), check(40))
+        assertEquals(emptyList(), check(40))
+        assertEquals(listOf("The bus at 07:40 now leaves at 07:35", "€124 now, was €114"), check(35, 50.0))
+        assertEquals("The bus at 07:30 now leaves at 07:35. Was €114 when you saved it", kept.single().news(false))
     }
 
     @Test
@@ -641,7 +715,7 @@ class WatchTest {
     fun `a trip that couldn't be checked keeps its price and its turn`() = runBlocking {
         val trips = trips(saved(10), saved(20), saved(30))
         answer = { if (it.trip.depart.minute == 10) throw SourceException("busy") else Recheck(trip(it.trip.depart.minute, 60.0), null) }
-        trips.watch(false, now) { trip, text -> news += "${trip.trip.depart.time()} $text" }
+        trips.watch(false, now) { trip, texts -> news += texts.map { "${trip.trip.depart.time()} $it" } }
         assertEquals(listOf("07:20 €134 now, was €114", "07:30 €134 now, was €114"), news)
         assertEquals(saved(10), trips.all.first())
         // Without internet, there's no point in asking for the others.

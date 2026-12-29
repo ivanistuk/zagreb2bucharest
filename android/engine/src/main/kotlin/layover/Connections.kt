@@ -14,16 +14,16 @@ internal fun booked(tickets: List<Leg>): Leg = Leg(
     tickets.size - 1, tickets.flatMap { it.segments }, cabinBag = tickets.all { it.cabinBag }, tickets = tickets,
 )
 
-private fun canChange(arrive: ZonedDateTime, depart: ZonedDateTime, q: Query) = arrive.plusMinutes(q.changeMinutes) <= depart
+private fun canChange(airport: String, arrive: ZonedDateTime, depart: ZonedDateTime, q: Query) = arrive.plusMinutes(q.changeMinutes(airport)) <= depart
 
 /** Whether there's enough time between flights that are booked one by one. */
-internal fun Leg.leavesTime(q: Query): Boolean = tickets.zipWithNext().all { (a, b) -> canChange(a.arrive, b.depart, q) }
+internal fun Leg.leavesTime(q: Query): Boolean = tickets.zipWithNext().all { (a, b) -> canChange(a.to, a.arrive, b.depart, q) }
 
 /** Every pair of a flight from [first] and one from [then] that leaves the same airport later on, with [nights] in between. */
 internal fun pairs(first: List<Leg>, then: List<Leg>, nights: IntRange, q: Query): List<Pair<Leg, Leg>> {
     val onward = then.groupBy { it.from }
     return first.flatMap { a ->
-        onward[a.to].orEmpty().filter { b -> canChange(a.arrive, b.depart, q) && nightsBetween(a.arrive, b.depart) in nights }.map { a to it }
+        onward[a.to].orEmpty().filter { b -> canChange(a.to, a.arrive, b.depart, q) && nightsBetween(a.arrive, b.depart) in nights }.map { a to it }
     }
 }
 
@@ -39,11 +39,11 @@ val Segment.isRyanair: Boolean get() = carrier.startsWith("Ryanair")
 
 /** Whether the flights of a leg from Kiwi could be booked one by one: there's time to change, and no airline sells them together. */
 internal fun splits(offer: Leg, q: Query): Boolean = offer.segments.size > 1 && offer.tickets.isEmpty() && offer.segments.all { it.soldAlone } &&
-    offer.segments.zipWithNext().all { (a, b) -> a.to == b.from && canChange(a.arrive, b.depart, q) }
+    offer.segments.zipWithNext().all { (a, b) -> a.to == b.from && canChange(a.to, a.arrive, b.depart, q) }
 
 /** The same flights as [offer], booked one by one if [singles] has them all, there's time to change and that's cheaper. */
 internal fun separately(offer: Leg, singles: List<Leg>, q: Query): Leg {
-    if (offer.segments.size < 2 || offer.segments.zipWithNext().any { (a, b) -> a.to != b.from || !canChange(a.arrive, b.depart, q) }) return offer
+    if (offer.segments.size < 2 || offer.segments.zipWithNext().any { (a, b) -> a.to != b.from || !canChange(a.to, a.arrive, b.depart, q) }) return offer
     val known = singles.filter { it.segments.size == 1 }.groupBy { it.segments.single().key() }
     // Kiwi knows the flight numbers, Ryanair's fare finder doesn't.
     val tickets = offer.segments.map { s -> known[s.key()]?.minBy { it.fare }?.copy(number = s.number, segments = listOf(s)) ?: return offer }

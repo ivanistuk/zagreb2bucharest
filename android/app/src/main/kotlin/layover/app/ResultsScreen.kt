@@ -275,11 +275,12 @@ private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick:
         }
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
+            trip.changeTexts().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
-            trip.taxiText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            listOfNotNull(trip.permitText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.discountText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
         }
     }

@@ -75,7 +75,7 @@ class Messages(private val context: Context) {
         get() = manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 
     /** Tapping it opens the [trip]. A newer one about the same trip takes its place. */
-    fun send(trip: SavedTrip, news: String) = send(ABOUT_TRIP, trip.key, news, trip.about()) { putExtra(TRIP, trip.key) }
+    fun send(trip: SavedTrip, news: List<String>) = send(ABOUT_TRIP, trip.key, news.first(), (news.drop(1) + trip.about()).joinToString("\n")) { putExtra(TRIP, trip.key) }
 
     /**
      * Tapping it opens the [search], at the weekend or week if it's only about one. All of them are in the same message,

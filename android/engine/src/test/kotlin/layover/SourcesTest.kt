@@ -127,6 +127,28 @@ class KiwiTest {
     }
 
     @Test
+    fun `a moved flight is found by its number`() = runBlocking {
+        fun flight(number: String, start: String, price: Double) = """{"price":$price,"bookingUrl":"$number $start","outbound":{"segments":[
+            {"from":"BGY","to":"OTP","carrierName":"Ryanair","flightNumber":"$number","departureTime":"${START}T$start:00","arrivalTime":"${START}T23:00:00"}]}}"""
+        val asked = mutableListOf<String>()
+        suspend fun again(number: String, vararg day: Pair<Int, String>): String? {
+            val kiwi = Kiwi(http { body, _ ->
+                val from = arguments(body).let { if ("dtime_from" in it) it.str("dtime_from").toInt() else null }.also { asked += "$it" }
+                200 to page(day.filter { (hour) -> from == null || hour in from..from + 1 }.map { it.second })
+            })
+            val q = Query(ZAG, BUH, START, START)
+            val before = Kiwi(http { _, _ -> 200 to page(listOf(flight(number, "16:00", 40.0))) }).cheapest(airports("BGY"), airports("OTP"), q).single()
+            return kiwi.again(before, q)?.url
+        }
+        assertEquals("FR2 16:00", again("FR2", 16 to flight("FR2", "16:00", 50.0), 21 to flight("FR4", "21:00", 20.0)))
+        assertEquals(listOf("16"), asked)
+        assertEquals("FR2 18:30", again("FR2", 17 to flight("FR4", "17:00", 20.0), 18 to flight("FR2", "18:30", 50.0)))
+        assertEquals(listOf("16", "16", "null"), asked)
+        assertNull(again("FR2", 16 to flight("FR4", "16:30", 20.0)))
+        assertNull(again("", 18 to flight("", "18:30", 20.0))) // no number to know it by
+    }
+
+    @Test
     fun `flights at night are left out on request`() = runBlocking {
         val asked = mutableListOf<JsonObject>()
         val kiwi = Kiwi(http { body, _ -> asked += arguments(body); 200 to page(emptyList()) })
@@ -206,14 +228,17 @@ class OtherSourcesTest {
 
     @Test
     fun `a bus from an earlier search is found again by its stops and times`() = runBlocking {
-        fun ride(start: String, price: Double, status: String = "available", to: String = "s2") = """{"status":"$status","departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
-            "arrival":{"date":"2027-02-05T21:00:00+01:00","station_id":"$to"},"price":{"total":$price},"legs":[{}]}"""
-        suspend fun again(vararg rides: String): Leg? {
-            val before = FlixBus(http { _, _ -> 200 to day(ride("17:05", 15.0)) }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single()
-            return FlixBus(http { _, _ -> 200 to day(*rides) }).again(before, 2)?.also { assertEquals(before.copy(fare = it.fare), it) }
-        }
+        fun ride(start: String, price: Double, status: String = "available", to: String = "s2", end: String = "21:00") = """{"status":"$status","departure":{"date":"2027-02-05T$start:00+01:00","station_id":"s1"},
+            "arrival":{"date":"2027-02-05T$end:00+01:00","station_id":"$to"},"legs":[{}]${if (status == "available") ""","price":{"total":$price}""" else ""}}"""
+        suspend fun before() = FlixBus(http { _, _ -> 200 to day(ride("17:05", 15.0)) }).rides(ZAG, BUH, LocalDate.of(2027, 2, 5), 2).single()
+        suspend fun again(vararg rides: String): Leg? = FlixBus(http { _, _ -> 200 to day(*rides) }).again(before(), 2)?.also { assertEquals(before().copy(fare = it.fare), it) }
+        suspend fun moved(vararg rides: String) = FlixBus(http { _, _ -> 200 to day(*rides) }).again(before(), 2)?.let { "${it.depart.toLocalTime()} ${it.fare}" }
         assertEquals(19.0, again(ride("12:00", 9.0), ride("17:05", 8.0, to = "s3"), ride("17:05", 19.0))?.fare)
         assertNull(again(ride("17:05", 19.0, "full"), ride("17:10", 19.0)))
+        // One that was moved isn't listed at its old time any more. The nearest one within half an hour is it.
+        assertEquals("17:20 9.0", moved(ride("16:40", 7.0), ride("17:20", 9.0), ride("18:00", 8.0)))
+        assertEquals("17:05 9.0", moved(ride("17:05", 9.0, end = "21:15"), ride("17:10", 8.0)))
+        assertNull(moved(ride("17:20", 9.0, "full"), ride("17:45", 8.0, to = "s3"), ride("18:00", 8.0)))
         assertNull(FlixBus(http { _, _ -> error("not asked") }).again(Leg(Mode.BUS, "a", "b", START.atStartOfDay(ZAG.zone), START.atTime(5, 0).atZone(ZAG.zone), 9.0), 2))
     }
 
@@ -250,6 +275,7 @@ class OtherSourcesTest {
         val ryanair = Ryanair(Http(DiskCache(null), client))
         suspend fun at(hour: Int) = ryanair.flightAt(Airports["BGY"]!!, Airports["OTP"]!!, LocalDate.of(2027, 2, 4).atTime(hour, 0).atZone(Airports["BGY"]!!.zone), Query(ZAG, BUH, START, START.plusDays(9), adults = 2))
         assertEquals(51.98, at(16)!!.fare, 1e-9)
+        assertEquals(listOf("FR2287", "FR2287"), at(16)!!.let { listOf(it.number, it.segments.single().number) })
         assertEquals(listOf("BGY", "OTP", "2027-02-04", "2027-02-04", "16:00", "16:00"), listOf("departureAirportIataCode", "arrivalAirportIataCode",
             "outboundDepartureDateFrom", "outboundDepartureDateTo", "outboundDepartureTimeFrom", "outboundDepartureTimeTo").map { asked!!.queryParameter(it) })
         assertNull(at(9)) // not the flight that was asked for
@@ -281,6 +307,8 @@ class OtherSourcesTest {
         val flixbus = flixbus(Triple("Palmas", -10.2, -48.3))
         assertEquals(listOf("Palma de Mallorca", "Santa Cruz de La Palma", "Palmas", "Las Palmas de Gran Canaria"), flixbus.findCities("Palma").map { it.name })
         assertEquals("Palmas", flixbus.findCities("Pal").first().name)
+        // One with just that name goes before all of them.
+        assertEquals(listOf("Porto", "Porto-Vecchio, Corsica", "Vila Baleira, Porto Santo", "Porto Alegre", "Portoferraio, Elba"), flixbus(Triple("Porto", 41.1, -8.6), Triple("Porto Alegre", -30.0, -51.2)).findCities("porto").map { it.name })
         assertEquals("Palmas", flixbus.findCities("la").first().name)
         // The buses of a city that FlixBus knows after all aren't lost.
         assertEquals(listOf("flix-Malta"), flixbus(Triple("Malta", 35.9, 14.5)).findCities("Malta").map { it.id })

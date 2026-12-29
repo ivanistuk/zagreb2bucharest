@@ -7,7 +7,7 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, nights between flights, tight trips, saved trips, price messages, closer searches of each weekend, real fares to and from airports and
+separate flight tickets, nights between flights, tight trips, UK travel permits, saved trips, price messages, closer searches of each weekend, real fares to and from airports and
 Ryanair's own price for every one of its flights are only in the app.
 Neither needs a server, an account or a key.
 
@@ -60,9 +60,17 @@ plenty of trips by then, it only tries the longer ways most likely to be cheaper
 2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
 own fares, and for the few trips with other airlines where it matters, Kiwi's price for each single flight. It only
 does this if there's enough time to change at the same airport: 15 minutes more than you want to be there before a
-flight, so usually 2 h 15 min. You collect your bags and check in again. If you miss the second flight, you pay for a
+flight, so usually 2 h 15 min, and 30 minutes more in the UK for passport control. You collect your bags and check in again. If you miss the second flight, you pay for a
 new one yourself. Kiwi's price can include its Connection Protection, which helps then: both bookings opened in December
 2026 had it, but Kiwi's terms only promise it for some.
+
+**Short changes:** if there are less than 2 hours between two flights, the list says how long and where before you open the trip.
+
+**Through the UK:** to change planes there, EU citizens need a passport and a [travel permit (ETA)](https://www.gov.uk/eta). It
+costs £20 each and is valid for two years. If a trip only passes through the UK, the app adds about €24 per person to its price,
+says so, and links to the official page. If you have a permit already, the trip costs you that much less. Nothing is added for a change at
+Heathrow or Manchester in one booking, because you can stay on this side of passport control there. The rules, the fee and the exchange rate are from
+December 2026, stand in `android/engine/src/main/kotlin/layover/Uk.kt` and need updating by hand.
 
 **Nights between two flights:** if you allow nights on the way, the app also tries one or more in the city between two
 flights that are booked one by one. One of them is Ryanair's, the other can be of any airline, such as Zagreb → Memmingen
@@ -98,9 +106,14 @@ the saved trips whose prices are more than an hour old, which takes a second or 
 saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Guessed train prices stay as they
 are. Only the next trip has a picture, the others are short rows. A trip leaves the list a day after it's over.
 
+**Moved buses and flights:** if the bus or a flight of a saved trip has a new time, the app says so and shows the trip with that time. It also says
+if you'd probably miss what comes next, because less than an hour is left for a flight or less than 15 minutes for a bus or train. It finds a flight by its number,
+as long as it's still on the same day. FlixBus gives no numbers, so there it's the nearest bus between the same stops within half an hour,
+and only if the old one is gone from the list. New times of trains aren't noticed.
+
 **Price messages for a trip:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
 then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than
-when you last saw it, or if something isn't for sale any more.
+when you last saw it, or if a bus or flight is moved or isn't for sale any more.
 
 **Price messages for a search:** the bell at the top of the results does the same for a whole search. The phone repeats it about once a
 day and tells you which weekends or weeks are at least €5 cheaper than when you last looked, whatever trip that is. With more than eight,

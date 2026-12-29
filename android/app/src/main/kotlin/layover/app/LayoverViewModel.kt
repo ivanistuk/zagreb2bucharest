@@ -364,10 +364,11 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     /** Prices of saved trips from before [since] are asked for again. */
     private fun askAgain(since: Instant) {
         val now = Instant.now()
-        if (savedTrips.none { it.isDue(now, since) } || checkingSaved?.isActive == true) return
+        if (checkingSaved?.isActive == true) return
+        checkProblem = null // also when there's nothing to ask, as they may have been checked in the background since
+        if (savedTrips.none { it.isDue(now, since) }) return
         checkingSaved = viewModelScope.launch {
             checking = true
-            checkProblem = null
             try {
                 checkProblem = trips.check(since) { it.isDue(now, since) }?.advice()
             } finally {

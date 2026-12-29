@@ -1,14 +1,17 @@
 package layover
 
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
 /**
- * A [trip] at the prices of now. The oldest of them was [checked] then, or null if none of them come from a site that
- * sells tickets. If a ride or flight isn't for sale any more, the first one is [missing] and still has its price from before.
+ * A [trip] at the prices of now, and at its new times if a bus or flight was moved. The oldest price was [checked] then, or null if
+ * none of them come from a site that sells tickets. If a ride or flight isn't for sale any more, the first one is [missing] and still
+ * as it was before.
  */
 data class Recheck(val trip: Trip, val checked: Instant?, val missing: Leg? = null)
 
@@ -26,13 +29,10 @@ class Rechecker(
         // Then some of them are older prices, which would look like new ones.
         if (prices.unreachable.isNotEmpty()) throw OfflineException()
         if (prices.incomplete) throw SourceException("Not every site answered")
-        val legs = trip.legs.zip(found) { before, now -> now ?: before }
-        // In one booking, the time to change between the flights isn't yours to worry about.
-        val squeezes = trip.squeezes.filter { squeeze -> !squeeze.change || legs.any { it.tickets.isNotEmpty() } }
-        Recheck(trip.copy(legs = legs, squeezes = squeezes), prices.times?.start, trip.legs.zip(found).find { it.second == null }?.first)
+        Recheck(trip.moved(trip.legs.zip(found) { before, now -> now ?: before }), prices.times?.start, trip.legs.zip(found).find { it.second == null }?.first)
     }
 
-    /** The same leg at its price now, or null if it isn't for sale any more. */
+    /** The same leg as it's sold now, or null if it isn't for sale any more. */
     private suspend fun again(leg: Leg, adults: Int, cabinBag: Boolean): Leg? = when (leg.mode) {
         Mode.BUS -> ground.again(leg, adults)
         Mode.TRAIN -> Hzpp.again(leg, adults, today())
@@ -45,15 +45,86 @@ class Rechecker(
         val to = Airports[leg.to] ?: return null
         val q = Query(from.toCity(), to.toCity(), leg.depart.toLocalDate(), leg.depart.toLocalDate(), adults, cabinBag = cabinBag)
         if (leg.tickets.isEmpty()) {
-            val own = if (leg.segments.singleOrNull()?.isRyanair == true) fares.flightAt(from, to, leg.depart, q) else null
-            return own?.let { leg.copy(fare = it.fare, url = it.url) } ?: flights.together(leg, q)?.let { leg.copy(fare = it.fare, url = it.url) }
+            // It's cheaper at Ryanair itself, but there it can only be found by its time.
+            suspend fun own(depart: ZonedDateTime) = if (leg.segments.singleOrNull()?.isRyanair == true) fares.flightAt(from, to, depart, q) else null
+            own(leg.depart)?.let { return leg.soldAs(it) }
+            val sold = flights.again(leg, q) ?: return null
+            return leg.soldAs(if (sold.flights == leg.flights) sold else own(sold.depart) ?: sold)
         }
-        val offer = flights.together(leg, q)
+        val together = flights.again(leg, q)
         val tickets = leg.tickets.map { flight(it, adults, cabinBag) }
-        if (null in tickets) return offer?.let { leg.copy(fare = it.fare, url = it.url, tickets = emptyList(), together = null) }
-        val alone = leg.copy(fare = tickets.sumOf { it!!.fare }, tickets = tickets.filterNotNull(), together = null)
-        return offer?.let(alone::with) ?: alone
+        if (null in tickets) return together?.let { leg.soldAs(it).copy(tickets = emptyList(), together = null) }
+        val alone = booked(tickets.filterNotNull())
+        return if (together?.flights == alone.flights) alone.with(Offer(together.fare, together.url)) else alone
     }
 
     private fun Airport.toCity() = City(iata, city, country, lat, lon)
 }
+
+/** This leg with the price, the times and the flight numbers that it's sold with [now]. */
+private fun Leg.soldAs(now: Leg): Leg = numbered(now.segments).run {
+    copy(depart = now.depart, arrive = now.arrive, fare = now.fare, url = now.url, segments = segments.zip(now.segments) { a, b -> a.copy(depart = b.depart, arrive = b.arrive) })
+}
+
+/** The trip with the flight numbers that a [later] check of it has found out, because only they tell where a flight went when it's moved. */
+fun Trip.numbered(later: Trip): Trip = copy(legs = legs.zip(later.legs) { leg, other -> leg.numbered(other.segments) })
+
+private fun Leg.numbered(by: List<Segment>): Leg {
+    if (mode != Mode.FLIGHT || segments.size != by.size || segments.none { it.number.isEmpty() }) return this
+    val known = segments.zip(by) { a, b -> if (a.number.isEmpty()) a.copy(number = b.number) else a }
+    return copy(
+        number = known.map { it.number }.filter { it.isNotEmpty() }.joinToString(" + "), segments = known,
+        tickets = tickets.zip(known) { ticket, segment -> ticket.copy(number = segment.number, segments = listOf(segment)) },
+    )
+}
+
+/**
+ * The trip with its legs as they are [now]. If a bus or flight was moved, the ways to and from the airports, the stays and the
+ * times to change move along.
+ */
+internal fun Trip.moved(now: List<Leg>): Trip {
+    val all = now.mapIndexed { i, leg ->
+        if (leg.mode != Mode.TRANSFER) return@mapIndexed leg
+        val before = legs.getOrNull(i - 1)
+        val later = when {
+            // You leave an airport after landing, and for one as soon as the bus is there. After a night, it's in time for the flight.
+            before != null && before.mode != Mode.TRANSFER && (before.mode == Mode.FLIGHT || before.arrive.toInstant() == leg.depart.toInstant()) -> Duration.between(before.arrive, now[i - 1].arrive)
+            i < legs.lastIndex -> Duration.between(legs[i + 1].depart, now[i + 1].depart)
+            else -> Duration.ZERO
+        }
+        leg.copy(depart = leg.depart + later, arrive = leg.arrive + later)
+    }
+    fun pauses(legs: List<Leg>) = legs.filter { it.mode != Mode.TRANSFER }.zipWithNext { a, b -> Duration.between(a.arrive, b.depart) }
+    val longer = pauses(all).zip(pauses(legs)) { after, before -> after - before }
+    val waits = all.waits()
+    return copy(
+        legs = all,
+        stays = stays.mapIndexed { i, stay -> stay.copy(time = maxOf(Duration.ZERO, stay.time + longer.getOrElse(i) { Duration.ZERO })) },
+        squeezes = squeezes.mapNotNull { squeeze ->
+            val wait = waits.find { it.next.from == squeeze.airport && it.change == squeeze.change }
+            // In one booking, the time to change between the flights isn't yours to worry about.
+            if (wait == null) squeeze.takeIf { !it.change } else squeeze.copy(time = wait.time)
+        }.filter { it.time < it.usual },
+    )
+}
+
+/** The [time] between getting somewhere and the [next] ride or flight from there. [change] says whether that's between two flights booked one by one. */
+data class Wait(val next: Leg, val time: Duration, val change: Boolean)
+
+/** Everything you have to catch, in order. Between flights in one booking, that isn't yours to worry about. */
+private fun List<Leg>.waits(): List<Wait> = flatMapIndexed { i, leg ->
+    val ready = getOrNull(i - 1)?.arrive.takeIf { leg.mode != Mode.TRANSFER }
+    listOfNotNull(ready?.let { Wait(leg, Duration.between(it, leg.depart), change = false) }) +
+        leg.tickets.zipWithNext { a, b -> Wait(b, Duration.between(a.arrive, b.depart), change = true) }
+}
+
+/** What you'd probably miss, because less than an hour is left for a flight, or hardly any time for a bus or train, and there was more [before]. */
+fun Trip.missed(before: Trip): List<Wait> {
+    val planned = before.legs.waits()
+    return legs.waits().filter { wait ->
+        val least = if (wait.next.mode == Mode.FLIGHT) Query.SHORTEST_CHANGE else TIME_FOR_RIDE
+        wait.time.toMinutes() < least && planned.any { it.next.from == wait.next.from && it.change == wait.change && it.time > wait.time }
+    }
+}
+
+private const val TIME_FOR_RIDE = 15L

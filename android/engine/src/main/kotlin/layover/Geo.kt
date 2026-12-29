@@ -91,14 +91,14 @@ object MoreCities {
 
     operator fun contains(city: City): Boolean = city.id.startsWith(ID)
 
-    /** What FlixBus [found] for a text, plus the cities that match it here: first those with the whole word, last those that only begin with it. */
+    /** What FlixBus [found] for a text, plus the cities that match it here: first those with the whole word, last those that only begin with it. One with just that name comes before all of them. */
     fun addTo(found: List<City>, text: String): List<City> {
         val typed = plain(text).ifEmpty { return found }
         val matches = all.filter { (city, names) ->
             names.any { " $typed" in it } && found.none { distanceKm(city.lat, city.lon, it.lat, it.lon) < SAME_CITY_KM }
         }
         val (whole, begun) = matches.partition { (_, names) -> typed.length >= WORD && names.any { " $typed " in it } }
-        return whole.map { it.first } + found + begun.map { it.first }
+        return (whole.map { it.first } + found + begun.map { it.first }).sortedBy { plain(it.name) != typed }
     }
 
     /** Lower case without accents or punctuation, so that "Bodo" finds Bodø. */

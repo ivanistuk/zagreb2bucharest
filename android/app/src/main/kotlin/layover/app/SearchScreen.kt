@@ -177,8 +177,8 @@ private fun SearchForm(model: LayoverViewModel, onPick: (Picking) -> Unit) {
                 "At the airport before a flight",
             )
             Text(
-                "Changing between separate flights takes at least ${Duration.ofMinutes(Query.timeToChange(airport.toLong())).short()}, in case the first one is late. " +
-                    "Much better trips with less time are listed separately.",
+                "Changing between separate flights takes at least ${Duration.ofMinutes(Query.timeToChange(airport.toLong())).short()}, in case the first one is late, and " +
+                    "${Duration.ofMinutes(Query.timeToChange(airport.toLong(), inUk = true)).short()} in the UK, for passport control. Much better trips with less time are listed separately.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

@@ -5,6 +5,7 @@ package layover.app
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -13,9 +14,11 @@ import layover.Leg
 import layover.Mode
 import layover.Recheck
 import layover.Trip
+import layover.missed
+import layover.numbered
 
 /**
- * A trip to come back to. [first] is how it was when it was saved, and [trip] is the same at the prices of when it was last
+ * A trip to come back to. [first] is how it was when it was saved, and [trip] is the same at the prices and times of when it was last
  * [checked]. [missing] is a ride or flight that wasn't for sale any more then. [route] is "Zagreb → Bucharest".
  * If it's [watched], a message says when its price changes. [known] is the trip at the price that you last saw, if it's been checked since.
  */
@@ -43,20 +46,22 @@ data class SavedTrip(
     /** Whether it can go from the list. */
     fun isOver(now: Instant): Boolean = trip.arrive.toInstant() + KEEP < now
 
-    fun with(again: Recheck, now: Instant) = copy(trip = again.trip, checked = again.checked ?: now, missing = again.missing)
+    fun with(again: Recheck, now: Instant) = copy(first = first.numbered(again.trip), trip = again.trip, checked = again.checked ?: now, missing = again.missing)
 
-    /** "Was €111 when you saved it", "The bus at 07:30 isn't for sale any more", or null when nothing has changed. */
-    fun news(club: Boolean): String? = missing?.missingText() ?: first.priceText(club).takeIf { it != trip.priceText(club) }?.let { "Was $it when you saved it" }
+    /** "Was €111 when you saved it", "The bus at 07:30 isn't for sale any more" or "The flight at 11:05 now leaves at 11:20". Null when nothing has changed. */
+    fun news(club: Boolean): String? = missing?.missingText()
+        ?: (trip.movesSince(first) + listOfNotNull(first.priceText(club).takeIf { it != trip.priceText(club) }?.let { "Was $it when you saved it" })).joinToString(". ").ifEmpty { null }
 
-    /** What to tell about it when it was as [before] at the last check: "€79 now, was €90", or null if there's nothing new. */
-    fun newsSince(before: SavedTrip, club: Boolean): String? {
+    /** What to tell about it when it was as [before] at the last check, the most important first: "€79 now, was €90". Empty if there's nothing new. */
+    fun newsSince(before: SavedTrip, club: Boolean): List<String> {
         val seen = known ?: before.trip
-        return when {
-            missing != null -> "Not for sale any more".takeIf { before.missing == null }
+        if (missing != null) return listOf("Not for sale any more").filter { before.missing == null }
+        val price = when {
             before.missing != null -> "For sale again, at ${trip.priceText(club)}"
             abs(euroCount(trip.price(club)) - euroCount(seen.price(club))) >= WORTH_TELLING -> "${trip.priceText(club)} now, was ${seen.priceText(club)}"
             else -> null
         }
+        return trip.movesSince(seen) + listOfNotNull(price)
     }
 }
 
@@ -70,17 +75,46 @@ private val KEEP = Duration.ofDays(1)
 fun Trip.savedKey(cabinBag: Boolean): String = "$adults $cabinBag " + legs.filter { it.mode != Mode.TRANSFER }.joinToString(" ") { "${it.mode} ${it.from} ${it.to} ${it.depart.toInstant()}" } +
     if (squeezes.any { it.change }) " tickets" else ""
 
+/** When a bus, train or plane leaves and arrives. */
+private class Times(val mode: Mode, val depart: ZonedDateTime, val arrive: ZonedDateTime)
+
+private fun Trip.times(): List<Times> = legs.filter { it.mode != Mode.TRANSFER }.flatMap { leg ->
+    if (leg.mode == Mode.FLIGHT && leg.segments.isNotEmpty()) leg.segments.map { Times(leg.mode, it.depart, it.arrive) } else listOf(Times(leg.mode, leg.depart, leg.arrive))
+}
+
+private fun Mode.word() = when (this) {
+    Mode.BUS -> "bus"
+    Mode.TRAIN -> "train"
+    else -> "flight"
+}
+
+/**
+ * What was moved since the trip was as [before], and what you'd miss because of that: "The flight at 11:05 now leaves at 11:20",
+ * "That leaves only 40 min to catch the flight at 13:00, so you'd probably miss it".
+ */
+fun Trip.movesSince(before: Trip): List<String> {
+    fun ZonedDateTime.since(other: ZonedDateTime) = if (toLocalDate() == other.toLocalDate()) time() else dayAndTime()
+    val moves = before.times().zip(times()).mapNotNull { (was, now) ->
+        val name = "The ${was.mode.word()} at ${was.depart.time()} now"
+        when {
+            was.depart.toInstant() != now.depart.toInstant() -> "$name leaves at ${now.depart.since(was.depart)}"
+            Duration.between(was.arrive, now.arrive).abs() >= WORTH_KNOWING -> "$name ${if (was.mode == Mode.FLIGHT) "lands" else "arrives"} at ${now.arrive.since(was.arrive)}"
+            else -> null
+        }
+    }
+    return moves + missed(before).map { (next, time) ->
+        val name = "the ${next.mode.word()} at ${next.depart.time()}"
+        if (time > Duration.ZERO) "That leaves only ${time.short()} to catch $name, so you'd probably miss it" else "You'd miss $name, as it leaves before you can be there"
+    }
+}
+
+/** Timetables often change by a few minutes. That matters when something leaves, but not when it only arrives a bit later. */
+private val WORTH_KNOWING = Duration.ofMinutes(10)
+
 private val Leg.several: Boolean get() = segments.size > 1 && mode == Mode.FLIGHT
 
 /** "the bus at 07:30" */
-private fun Leg.name(): String {
-    val name = when (mode) {
-        Mode.BUS -> "bus"
-        Mode.TRAIN -> "train"
-        else -> if (several) "flights" else "flight"
-    }
-    return "the $name at ${depart.time()}"
-}
+private fun Leg.name(): String = "the ${mode.word()}${if (several) "s" else ""} at ${depart.time()}"
 
 /** "The bus at 07:30 isn't for sale any more" */
 fun Leg.missingText(): String = "T${name().drop(1)} ${if (several) "aren't" else "isn't"} for sale any more"

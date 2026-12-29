@@ -96,8 +96,11 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
             MoodTheme(chapters.first().second) {
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Head(trip, open, route, club)
-                    val news = trip.leftText(now)?.let(::listOf)
-                        ?: listOfNotNull(open.from?.missing?.let { "${it.missingText()}. The price is from before." }, (saved ?: open.from)?.difference(trip, club))
+                    val before = saved ?: open.from
+                    val news = trip.leftText(now)?.let(::listOf) ?: (
+                        listOfNotNull(open.from?.missing?.let { "${it.missingText()}. The price is from before." }) +
+                            listOfNotNull(before?.let { trip.movesSince(it.first) }?.takeIf { it.isNotEmpty() }?.joinToString(". ", postfix = "."), before?.difference(trip, club))
+                        )
                     news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
                     if (saved != null && !saved.hasLeft(now)) WatchSwitch(saved.watched, messages, model::watch)
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
@@ -128,7 +131,8 @@ private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
         if (open.from != null) Text(route, style = MaterialTheme.typography.titleMedium)
         Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall)
         Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
-        if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        listOfNotNull(trip.permitText(), "${trip.nightsText()}, lodging not included".takeIf { trip.nights > 0 })
+            .forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -139,7 +143,7 @@ private fun WatchSwitch(watched: Boolean, notes: SnackbarHostState, onChange: (B
     Panel {
         SwitchRow(
             "Tell me when the price changes",
-            "Checked about once a day. You get a message if it goes up or down by €$WORTH_TELLING or more, or if something isn't for sale any more.",
+            "Checked about once a day. You get a message if it changes by €$WORTH_TELLING or more, or if a bus or flight is moved or sold out.",
             watched && allowed, messageSwitch(allowed, notes, onChange),
         )
     }
@@ -239,8 +243,12 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
                             else -> Ride(leg.mode, leg.segments[j])
                         }
                         Place(to, to in days, big = i == trip.legs.lastIndex && j == hops.lastIndex)
+                        if (to.time == trip.ukEntry) {
+                            note(trip.ukText())
+                            if (trip.depart.toInstant() > now) Links(listOf(UK_PERMIT_LINK))
+                        }
                         if (j < hops.lastIndex) {
-                            note("Change here: ${Duration.between(to.time, hops[j + 1].first.time).short()}")
+                            note(changeText(to.time, hops[j + 1].first.time))
                             leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                         }
                     }
@@ -338,7 +346,7 @@ private fun Links(links: List<BookingLink>) {
     }
 }
 
-/** What you ride, what it costs and, until it leaves, where to buy it. */
+/** What you ride, what it costs and, until it leaves, where to buy it. For a train with a change, that's only the first one, but the price is for all. */
 @Composable
 private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -350,20 +358,21 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
         Mode.FLIGHT -> "Flight"
         else -> "Bus"
     }
+    val first = leg.segments.firstOrNull().takeIf { !flight && leg.segments.size > 1 }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Column {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(painterResource(leg.mode.icon), name, Modifier.padding(top = 1.dp).size(20.dp))
-                Text(leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(first?.title(leg.mode)?.ifEmpty { name } ?: leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Text(leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
             }
             val facts = listOfNotNull(
-                leg.duration.short(),
-                leg.changesText().takeIf { leg.changes > 0 && !flight },
+                if (first == null) leg.duration.short() else Duration.between(first.depart, first.arrive).short(),
+                leg.changesText().takeIf { leg.changes > 0 && !flight && first == null },
                 leg.bagText(adults),
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
-            Text(facts.joinToString(", "), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
+            Text((listOf(facts.joinToString(", ")) + listOfNotNull(first?.let { leg.wholeText() })).joinToString(". "), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
         }
         if (leg.mode == Mode.TRAIN) Text(
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),

@@ -119,7 +119,13 @@ data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = em
     /** Whether the price holds a guess that matters. A bus or train to an airport is too cheap to count. */
     val estimated: Boolean get() = legs.any { it.mode == Mode.TRAIN && it.tariff == null || it.byTaxi }
 
-    fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) }
+    /** When it gets to the UK only to go on from there, which takes a travel permit. Null for a trip that starts or ends there. */
+    val ukEntry: ZonedDateTime? get() = if (depart.inUk || arrive.inUk) null else legs.firstNotNullOfOrNull { it.ukEntry }
+
+    /** What the travel permits for the UK cost. Whoever goes there anyway needs one for that already. */
+    val ukPermits: Double get() = if (ukEntry == null) 0.0 else UK_PERMIT * adults
+
+    fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) } + ukPermits
 }
 
 /** Wizz Discount Club Standard: EUR 10 off fares from EUR 29.99, for the member and one companion. */
@@ -196,14 +202,14 @@ data class Query(
         get() = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }
             .filter { !weekendOnly || it.dayOfWeek.value >= 5 }.toList()
 
-    /** The least time between two flights that are booked one by one. */
-    val changeMinutes: Long get() = shortestChange ?: timeToChange(airportMinutes)
+    /** The least time between two flights that are booked one by one, for a change at this [airport]. */
+    fun changeMinutes(airport: String): Long = shortestChange ?: timeToChange(airportMinutes, inUk = Airports[airport]?.country == "GB")
 
     /** The same search for trips that only just miss it: with less time at airports and between flights. */
     val tight: Query
         get() = copy(
             airportMinutes = minOf(airportMinutes, maxOf(LEAST_AT_AIRPORT, airportMinutes - LESS_AT_AIRPORT)),
-            shortestChange = minOf(changeMinutes, SHORTEST_CHANGE),
+            shortestChange = minOf(shortestChange ?: timeToChange(airportMinutes), SHORTEST_CHANGE),
         )
 
     /** The weekends of the search, or its weeks if it isn't only about weekends. */
@@ -220,9 +226,10 @@ data class Query(
         /** Enough to change between two flights at the same airport with hand luggage only, as long as the first one is on time. */
         const val SHORTEST_CHANGE = 60L
         private const val FLIGHT_DELAY = 15L
+        private const val UK_BORDER = 30L // everyone who changes there queues for passport control
 
         /** Time to get to the next flight with [airportMinutes] before it, and still be fine if the first one is a bit late. */
-        fun timeToChange(airportMinutes: Long): Long = airportMinutes + FLIGHT_DELAY
+        fun timeToChange(airportMinutes: Long, inUk: Boolean = false): Long = airportMinutes + FLIGHT_DELAY + if (inUk) UK_BORDER else 0
 
         private const val LEAST_AT_AIRPORT = 60L
         private const val LESS_AT_AIRPORT = 30L

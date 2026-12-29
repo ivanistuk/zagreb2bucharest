@@ -586,7 +586,7 @@ class Planner(
             fun rough(c: Candidate): Double {
                 val transfers = airportTransfers(c, q)
                 val minutes = c.flight.duration.toMinutes() + c.hubs.sumOf { it.rideMinutes } + transfers.toList().sumOf { it.duration.toMinutes() }
-                return c.flight.fare + c.hubs.sumOf { it.priceHint } * q.adults + transfers.toList().sumOf { it.fare } + q.valuePerHour * minutes / 60.0
+                return c.flight.fare + permits(c.flight, q) + c.hubs.sumOf { it.priceHint } * q.adults + transfers.toList().sumOf { it.fare } + q.valuePerHour * minutes / 60.0
             }
             val perGroup = mutableMapOf<String, Int>()
             // Two sources can offer the same flight: the cheaper one is enough.
@@ -618,7 +618,7 @@ class Planner(
             val transfers = airportTransfers(c, q).toList()
             val buses = c.hubs.filter { !it.byTrain }
             // Some buses cost half of what FlixBus names as the lowest price to a city, and a few are a fifth quicker.
-            val price = c.flight.price(q.adults, wizzClub = true) + transfers.filter { !it.byTaxi }.sumOf { it.fare } +
+            val price = c.flight.price(q.adults, wizzClub = true) + permits(c.flight, q) + transfers.filter { !it.byTaxi }.sumOf { it.fare } +
                 buses.sumOf { hub -> hub.stops.minOf { it.city.priceHint ?: 0.0 } } * q.adults * 0.5
             val minutes = q.airportMinutes + c.flight.duration.toMinutes() + EXIT_MINUTES +
                 transfers.sumOf { it.duration.toMinutes() } + buses.sumOf { it.rideMinutes } * 0.8
@@ -627,6 +627,10 @@ class Planner(
                 found.none { it.nights == nights && it.week == week && it.price(false) <= price && it.travelTime.toMinutes() <= minutes }
             }
         }
+
+        /** What any trip with this [flight] costs for travel permits, as in [Trip.ukPermits]. */
+        private fun permits(flight: Leg, q: Query): Double =
+            if (listOf(q.origin, q.destination).none { it.country == "GB" } && (flight.depart.inUk || flight.ukEntry != null)) UK_PERMIT * q.adults else 0.0
 
         /** Getting to the flight's first airport just in time, and away from its last one, with the nearest stop of a layover city. */
         private fun airportTransfers(c: Candidate, q: Query): Pair<Leg, Leg> {
@@ -673,7 +677,7 @@ class Planner(
             // After a ride on the same day, there has to be time for a delay as well.
             val late = if (i >= 2 && nightsBetween(ready, leg.depart) == 0 && trip.legs[i - 2].isRide && nightsBetween(trip.legs[i - 2].arrive, leg.depart) == 0) q.delayMinutes else 0
             listOf(Squeeze(leg.from, Duration.between(ready, leg.depart), Duration.ofMinutes(q.airportMinutes + late), change = false)) +
-                leg.tickets.zipWithNext { a, b -> Squeeze(a.to, Duration.between(a.arrive, b.depart), Duration.ofMinutes(q.changeMinutes), change = true) }
+                leg.tickets.zipWithNext { a, b -> Squeeze(a.to, Duration.between(a.arrive, b.depart), Duration.ofMinutes(q.changeMinutes(a.to)), change = true) }
         }.filter { it.time < it.usual }
 
         /** With only [part] of a trip, the rest may still add nights. */

@@ -192,6 +192,30 @@ fun Leg.transferText(): String {
 /** "Includes about €18 for a taxi at night", or null when there's none. */
 fun Trip.taxiText(): String? = legs.filter { it.byTaxi }.takeIf { it.isNotEmpty() }?.let { "Includes about ${euros(it.sumOf(Leg::fare))} for a taxi at night" }
 
+/** "Includes about €48 for UK travel permits", or null when none are needed. */
+fun Trip.permitText(): String? = if (ukEntry == null) null else "Includes about ${euros(ukPermits)} for ${if (adults == 1) "a UK travel permit" else "UK travel permits"}"
+
+/** What it takes to go through the UK on the way. */
+fun Trip.ukText(): String = "Passport control: EU citizens need a passport, not just an identity card, and a travel permit (ETA). It costs £20 each and is valid for two years. " +
+    "The price of the trip includes it, so you pay about ${euros(ukPermits)} less if you already have one."
+
+/** Where to get the permit. */
+val UK_PERMIT_LINK = BookingLink("GOV.UK", "https://www.gov.uk/eta", best = false)
+
+/** "1 h 35 min to change at Catania airport" for each short change that the [Trip.squeezes] don't tell about already. */
+fun Trip.changeTexts(): List<String> = legs.filter { it.mode == Mode.FLIGHT }.flatMap { it.segments.zipWithNext() }.mapNotNull { (a, b) ->
+    val time = Duration.between(a.arrive, b.depart)
+    if (time >= SHORT_CHANGE || squeezes.any { it.change && it.airport == a.to }) null
+    else "${time.short()} to change " + if (a.to == b.from) "at ${airportName(a.to, a.toCity)} airport" else "from ${airportName(a.to, a.toCity)} to ${airportName(b.from, b.fromCity)} airport"
+}
+
+/** Less than this is worth knowing before you open a trip. */
+private val SHORT_CHANGE = Duration.ofHours(2)
+
+/** "Change here: 1 h 35 min" */
+fun changeText(arrive: ZonedDateTime, depart: ZonedDateTime): String =
+    if (depart > arrive) "Change here: ${Duration.between(arrive, depart).short()}" else "The next one leaves before you get here"
+
 /** "1 night in Budapest and 2 nights in Lisbon" */
 fun Trip.nightsText(): String = stays.filter { it.nights > 0 }.joinToString(" and ") { "${nights(it.nights)} in ${it.city}" }
 
@@ -310,6 +334,9 @@ fun Leg.title(): String =
 /** The flight or train itself, if the leg has a change. */
 fun Segment.title(mode: Mode): String = if (mode == Mode.FLIGHT) "$carrier $number".trim() else number
 
+/** What the price of a train with a change is for, when it stands next to the first one: "The price is for the whole ride, 7 h 5 min with 1 change". */
+fun Leg.wholeText(): String = "The price is for the whole ride, ${duration.short()} with ${changesText()}"
+
 /** "cabin bag included for each", or null when the price is without one. */
 fun Leg.bagText(adults: Int): String? = if (!cabinBag) null else if (adults == 1) "cabin bag included" else "cabin bag included for each"
 
@@ -377,7 +404,7 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     }
     val head = listOfNotNull(
         "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",
-        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, discountText(club),
+        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, permitText(), discountText(club),
     ).plus(squeezes.map { it.text() }).joinToString("\n")
     val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
