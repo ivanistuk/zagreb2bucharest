@@ -177,6 +177,7 @@ data class Query(
     val cabinBag: Boolean = false,
     val fridayFrom: LocalTime = LocalTime.of(16, 0),
     val airportMinutes: Long = 120,
+    /** Slack after a bus or train, in case it's late. */
     val delayMinutes: Long = 45,
     val valuePerHour: Double = 10.0,
     /** How many flights to look up buses for. */
@@ -195,8 +196,8 @@ data class Query(
         get() = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }
             .filter { !weekendOnly || it.dayOfWeek.value >= 5 }.toList()
 
-    /** Time to collect bags, check in again and still be fine if the first flight is a bit late. */
-    val changeMinutes: Long get() = shortestChange ?: (airportMinutes + delayMinutes)
+    /** The least time between two flights that are booked one by one. */
+    val changeMinutes: Long get() = shortestChange ?: timeToChange(airportMinutes)
 
     /** The same search for trips that only just miss it: with less time at airports and between flights. */
     val tight: Query
@@ -218,6 +219,11 @@ data class Query(
     companion object {
         /** Enough to change between two flights at the same airport with hand luggage only, as long as the first one is on time. */
         const val SHORTEST_CHANGE = 60L
+        private const val FLIGHT_DELAY = 15L
+
+        /** Time to get to the next flight with [airportMinutes] before it, and still be fine if the first one is a bit late. */
+        fun timeToChange(airportMinutes: Long): Long = airportMinutes + FLIGHT_DELAY
+
         private const val LEAST_AT_AIRPORT = 60L
         private const val LESS_AT_AIRPORT = 30L
     }

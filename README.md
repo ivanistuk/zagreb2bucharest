@@ -59,8 +59,8 @@ plenty of trips by then, it only tries the longer ways most likely to be cheaper
 **Separate flight tickets:** for flights with a change, Kiwi adds a fee of about €20 per person (seen in December
 2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
 own fares, and for the few trips with other airlines where it matters, Kiwi's price for each single flight. It only
-does this if there's enough time to change at the same airport: 45 minutes more than you want to be there before a
-flight, so usually 2 h 45 min. You collect your bags and check in again. If you miss the second flight, you pay for a
+does this if there's enough time to change at the same airport: 15 minutes more than you want to be there before a
+flight, so usually 2 h 15 min. You collect your bags and check in again. If you miss the second flight, you pay for a
 new one yourself. Kiwi's price can include its Connection Protection, which helps then: both bookings opened in December
 2026 had it, but Kiwi's terms only promise it for some.
 

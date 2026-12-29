@@ -432,8 +432,8 @@ class PlannerTest {
         val cheaper = leg(kiwi(first, second), first, second)
         assertEquals(93.0 to Offer(133.0, "kiwi"), cheaper.fare to cheaper.together)
         assertEquals(listOf("ZAG-BGY FR1 45.0", "BGY-OTP FR1 48.0"), cheaper.tickets.map { "${it.from}-${it.to} ${it.number} ${it.fare}" })
-        // Kiwi stays where one of the fares isn't known, both together cost more, or 45 minutes of slack and 2 hours at the airport don't fit.
-        val soon = single("BGY", "OTP", FRIDAY, "15:00", "17:10", 48.0)
+        // Kiwi stays where one of the fares isn't known, both together cost more, or 15 minutes of slack and 2 hours at the airport don't fit.
+        val soon = single("BGY", "OTP", FRIDAY, "14:34", "16:44", 48.0)
         for ((offer, fares) in listOf(kiwi(first, second) to listOf(first), kiwi(first, second) to listOf(first, second.copy(fare = 90.0)), kiwi(first, soon) to listOf(first, soon))) {
             val same = leg(offer, *fares.toTypedArray())
             assertEquals(Triple(133.0, "kiwi", emptyList<Leg>()), Triple(same.fare, same.url, same.tickets))
@@ -486,15 +486,15 @@ class PlannerTest {
     fun `an hour between two flights at the same airport is enough for a tight trip`() = runTest {
         val first = single("ZAG", "BGY", FRIDAY, "11:05", "12:20", 45.0)
         fun onward(start: String, end: String, price: Double) = single("BGY", "OTP", FRIDAY, start, end, price)
-        val usual = onward("15:05", "17:15", 48.0)
+        val usual = onward("14:35", "16:45", 48.0)
         suspend fun find(vararg fares: Leg, offer: Offer? = null) =
             Planner(FakeGround(emptyList()), FakeFlights(emptyList(), offer = offer), FakeFares(fares.toList())).search(query())
         val both = find(first, usual, onward("13:20", "15:30", 20.0), onward("13:19", "15:29", 5.0))
         assertEquals(listOf(usual.depart), both.trips.map { it.flight.tickets[1].depart })
-        assertEquals(listOf(Squeeze("BGY", Duration.ofMinutes(60), Duration.ofMinutes(165), change = true)), both.tight.single().squeezes)
+        assertEquals(listOf(Squeeze("BGY", Duration.ofMinutes(60), Duration.ofMinutes(135), change = true)), both.tight.single().squeezes)
         assertEquals(65.0, both.tight.single().flight.fare)
         // A little cheaper or quicker isn't worth it, but it may be the only way.
-        assertTrue(find(first, usual, onward("14:50", "17:00", 45.0)).tight.isEmpty())
+        assertTrue(find(first, usual, onward("14:20", "16:30", 45.0)).tight.isEmpty())
         assertEquals(listOf(0, 1), find(first, onward("13:20", "15:30", 90.0)).let { listOf(it.trips.size, it.tight.size) })
         // Booked together, a missed flight is Kiwi's problem. So if that costs no more, there's nothing tight about it.
         val together = find(first, onward("13:20", "15:30", 20.0), offer = Offer(60.0, "kiwi"))
@@ -502,8 +502,17 @@ class PlannerTest {
     }
 
     @Test
+    fun `with an hour at the airport, an hour and a quarter is enough to change`() = runTest {
+        val first = single("ZAG", "BGY", FRIDAY, "11:05", "12:20", 45.0)
+        suspend fun find(start: String) =
+            search(emptyList(), emptyList(), listOf(first, single("BGY", "OTP", FRIDAY, start, "15:45", 20.0)), query { copy(airportMinutes = 60) })
+        assertEquals(1 to 0, find("13:35").let { it.trips.size to it.tight.size })
+        assertEquals(0 to 1, find("13:34").let { it.trips.size to it.tight.size })
+    }
+
+    @Test
     fun `Kiwi's booking stays where its flights leave too little time to book them one by one`() = runTest {
-        val flights = listOf(single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 30.0), single("FMM", "OTP", FRIDAY, "11:15", "13:05", 40.0))
+        val flights = listOf(single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 30.0), single("FMM", "OTP", FRIDAY, "11:05", "12:55", 40.0))
         fun offer(carrier: String) = booked(flights.map { f -> f.copy(carrier = carrier, segments = f.segments.map { it.copy(carrier = carrier) }) }).copy(fare = 120.0, url = "kiwi", tickets = emptyList())
         for ((offer, singles, fares) in listOf(
             Triple(offer("Ryanair"), emptyList<Leg>(), flights),
@@ -511,7 +520,7 @@ class PlannerTest {
         )) {
             val result = search(emptyList(), listOf(offer) + singles, fares)
             assertEquals(listOf(120.0 to 0), result.trips.map { it.flight.fare to it.flight.tickets.size })
-            assertEquals(listOf(Triple(70.0, 2, Duration.ofMinutes(140))), result.tight.map { Triple(it.flight.fare, it.flight.tickets.size, it.squeezes.single().time) })
+            assertEquals(listOf(Triple(70.0, 2, Duration.ofMinutes(130))), result.tight.map { Triple(it.flight.fare, it.flight.tickets.size, it.squeezes.single().time) })
         }
     }
 

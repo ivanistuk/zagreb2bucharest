@@ -80,6 +80,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import layover.City
+import layover.Query
 import layover.SourceException
 
 private enum class Picking { FROM, TO, DATES }
@@ -176,7 +177,8 @@ private fun SearchForm(model: LayoverViewModel, onPick: (Picking) -> Unit) {
                 "At the airport before a flight",
             )
             Text(
-                "Changing between separate flights takes 45 min more, in case the first one is late. Much better trips with less time are listed separately.",
+                "Changing between separate flights takes at least ${Duration.ofMinutes(Query.timeToChange(airport.toLong())).short()}, in case the first one is late. " +
+                    "Much better trips with less time are listed separately.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
