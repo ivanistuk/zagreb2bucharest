@@ -89,7 +89,8 @@ and a line above the trips says which one it's at. You can use the results in th
 next. With more than eight, the app does this for the eight with the lowest prices, and for any other one that you tap.
 Leaving the app can stop these searches.
 
-**Show all** lists every flight once, with the bus or train that's best for what an hour is worth to you. If others fit the
+**All** lists every flight once, with the bus or train that's best for what an hour is worth to you. The button next to it,
+such as "€7 an hour", changes that amount. If others fit the
 same flight, the trip says how many, and its screen lists them.
 
 **Saved trips:** the bookmark on a trip's screen saves it to the top of the first screen. When you open the app, it checks

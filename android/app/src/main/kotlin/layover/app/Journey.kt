@@ -74,7 +74,7 @@ fun TripHead(trip: Trip, beside: @Composable ColumnScope.() -> Unit) {
             Text("${trip.depart.time()}$NBSP–$NBSP${trip.arrive.time()}", style = MaterialTheme.typography.headlineSmall)
             Text(trip.days(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Column(horizontalAlignment = Alignment.End, content = beside)
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, content = beside)
     }
 }
 

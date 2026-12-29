@@ -93,6 +93,10 @@ fun Sun.sky(): Color {
 /** The colour high up, which the light of the morning and the evening doesn't reach. */
 private fun Sun.zenith(): Color = lerp(NIGHT, DAY, ((height + 10) / 22).coerceIn(0.0, 1.0).toFloat())
 
+/** The sky during a ride. The morning and the evening are soon over, so they count if it leaves then, and else the sky half-way. */
+internal fun Trip.mood(from: ZonedDateTime, to: ZonedDateTime): Mood =
+    sunAt(from).mood().takeIf { it == Mood.MORNING || it == Mood.EVENING } ?: sunAt(from + Duration.between(from, to).dividedBy(2)).mood()
+
 /** What each ride is drawn in. A plane goes over the sky in white. */
 internal fun Mode.color() = when (this) {
     Mode.BUS -> Lamp
@@ -104,9 +108,9 @@ internal fun Mode.color() = when (this) {
 internal val LAND = Color(0xFF0F0F33)
 private val ROAD = 18.dp
 
-private fun DrawScope.land() {
+private fun DrawScope.land(scale: Float = 1f) {
     val (w, low) = size.width to size.height
-    fun y(up: Float) = low - up.dp.toPx()
+    fun y(up: Float) = low - up.dp.toPx() * scale
     drawPath(Path().apply {
         moveTo(0f, y(16f))
         cubicTo(w * .11f, y(32f), w * .2f, y(14f), w * .31f, y(23f))
@@ -132,11 +136,11 @@ internal fun DrawScope.moon(moon: Painter, at: Offset, radius: Float, alpha: Flo
     translate(at.x - radius, at.y - radius) { with(moon) { draw(Size(2 * radius, 2 * radius), alpha, colorFilter = ColorFilter.tint(Color(0xFFFFF3CF))) } }
 
 /** A ride along the ground or a flight over it, up to [part] of the way. */
-private fun DrawScope.ride(mode: Mode, from: Float, to: Float, part: Float = 1f) {
-    val y = size.height - ROAD.toPx()
+private fun DrawScope.ride(mode: Mode, from: Float, to: Float, part: Float = 1f, scale: Float = 1f) {
+    val y = size.height - ROAD.toPx() * scale
     val color = mode.color()
     val end = if (mode == Mode.FLIGHT) {
-        val lift = minOf(76.dp.toPx(), (to - from) * .9f + 22.dp.toPx())
+        val lift = minOf(76.dp.toPx(), (to - from) * .9f + 22.dp.toPx()) * scale
         val arc = Path().apply { moveTo(from, y); quadraticTo((from + to) / 2, y - lift, to, y) }
         val measure = PathMeasure().apply { setPath(arc, false) }
         val flown = Path().also { measure.getSegment(0f, measure.length * part, it) }
@@ -148,6 +152,9 @@ private fun DrawScope.ride(mode: Mode, from: Float, to: Float, part: Float = 1f)
 }
 
 private const val SAMPLES = 60
+
+/** How large the land and the flights are on a strip, which is low so that more trips are in sight. */
+private const val SMALL = .75f
 
 /** The whole trip under the sky of its hours, drawn to scale: buses and trains on the ground, flights as arcs, stars at night. */
 @Composable
@@ -168,7 +175,7 @@ fun SkyStrip(trip: Trip, modifier: Modifier = Modifier) {
         }
     }
     val sky = remember(suns) { suns.mapIndexed { i, sun -> i.toFloat() / SAMPLES to sun.sky() }.toTypedArray() }
-    Canvas(modifier.fillMaxWidth().height(112.dp).clearAndSetSemantics {}) {
+    Canvas(modifier.fillMaxWidth().height(80.dp).clearAndSetSemantics {}) {
         scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
             drawRect(Brush.horizontalGradient(*sky))
             // From where to where along the strip it's like that.
@@ -178,11 +185,11 @@ fun SkyStrip(trip: Trip, modifier: Modifier = Modifier) {
             }.map { it.first * step to it.last * step }
             val nights = stretches { it.height < -9 }
             fun middle(all: List<Pair<Float, Float>>) = all.maxByOrNull { it.second - it.first }?.takeIf { it.second - it.first > 40.dp.toPx() }?.let { (it.first + it.second) / 2 }
-            val light = middle(nights)?.let { Offset(it, 24.dp.toPx()) }
+            val light = middle(nights)?.let { Offset(it, 18.dp.toPx()) }
             nights.forEach { (from, to) -> stars(from, to, size.height * .6f, trip.depart.dayOfYear, moon = light) }
-            if (light != null) moon(moon, light, 12.dp.toPx())
-            middle(stretches { it.height > 6 })?.let { drawCircle(SUN, 12.dp.toPx(), Offset(it, 24.dp.toPx())) }
-            land()
+            if (light != null) moon(moon, light, 10.dp.toPx())
+            middle(stretches { it.height > 6 })?.let { drawCircle(SUN, 10.dp.toPx(), Offset(it, 18.dp.toPx())) }
+            land(SMALL)
             var x = 0f
             parts.forEachIndexed { i, part ->
                 val (from, to) = x to x + lengths[i] / whole * size.width
@@ -190,7 +197,7 @@ fun SkyStrip(trip: Trip, modifier: Modifier = Modifier) {
                 // Never too short to see, and never over the edge.
                 val (edge, spare) = 7.dp.toPx() to maxOf(0f, 14.dp.toPx() - (to - from)) / 2
                 val start = (from - spare).coerceIn(edge, size.width - edge - 14.dp.toPx())
-                if (part.mode != null) ride(part.mode, start, (to + spare).coerceIn(start + 14.dp.toPx(), size.width - edge))
+                if (part.mode != null) ride(part.mode, start, (to + spare).coerceIn(start + 14.dp.toPx(), size.width - edge), scale = SMALL)
             }
         }
     }

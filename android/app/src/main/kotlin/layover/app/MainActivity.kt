@@ -16,10 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 
 class MainActivity : ComponentActivity() {
@@ -68,12 +70,13 @@ private fun App(model: LayoverViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+fun BackBar(title: String, onBack: () -> Unit, color: Color = MaterialTheme.colorScheme.surface, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
         title = { Text(title) },
         navigationIcon = {
             IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), contentDescription = "Back") }
         },
         actions = actions,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = color),
     )
 }

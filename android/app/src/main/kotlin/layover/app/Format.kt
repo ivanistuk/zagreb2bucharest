@@ -14,6 +14,7 @@ import layover.Airports
 import layover.Leg
 import layover.Mode
 import layover.OfflineException
+import layover.Segment
 import layover.SourceException
 import layover.Squeeze
 import layover.Stay
@@ -224,8 +225,11 @@ internal fun Trip.nightsBefore(i: Int): Stay? {
     return stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1)?.takeIf { it.nights > 0 }
 }
 
-/** A part of the trip with its own picture: one ride or flight with the ways to it, from [first] to [last], or the night [before] a leg. */
-internal data class Chapter(val before: Int? = null, val first: Int = 0, val last: Int = -1)
+/**
+ * A part of the trip with its own picture: one ride or flight with the ways to it, from leg [first] to [last], or the night [before] a leg.
+ * Each [flight] of a leg with a change has its own.
+ */
+internal data class Chapter(val before: Int? = null, val first: Int = 0, val last: Int = -1, val flight: Int = 0)
 
 /** Leaving the airport still belongs to the flight, and getting to one already does. */
 internal fun Trip.chapters(): List<Chapter> {
@@ -236,6 +240,7 @@ internal fun Trip.chapters(): List<Chapter> {
         val leaving = leg.mode == Mode.TRANSFER && i > 0 && legs[i - 1].mode == Mode.FLIGHT
         val open = all.lastOrNull()?.takeIf { it.before == null && (leaving || !travelled) }
         if (open != null) all[all.lastIndex] = open.copy(last = i) else all += Chapter(first = i, last = i)
+        if (leg.mode == Mode.FLIGHT) for (flight in 1 until leg.segments.size) all += Chapter(first = i, last = i, flight = flight)
         travelled = leg.mode != Mode.TRANSFER || leaving
     }
     return all
@@ -287,7 +292,7 @@ fun Leg.togetherText(): String? =
 fun Trip.bookingText(club: Boolean): String? {
     val flight = legs.firstOrNull { it.tickets.isNotEmpty() } ?: return null
     val together = flight.together?.let { price(club) - flight.price(adults, club) + it.fare }
-    return "${flight.tickets.size} flight tickets" + if (together == null) "" else ", or ${if (estimated) "about " else ""}${euros(together)} with one Kiwi booking"
+    return "${flight.tickets.size} flight tickets" + if (together == null) "" else ", or ${if (estimated) "about " else ""}${euros(together)} with Kiwi"
 }
 
 /** "Includes €20 club discount", or null when there's none. */
@@ -308,6 +313,9 @@ fun Leg.wizzUrl(adults: Int): String =
 /** "Ryanair + Wizz Air FR2749 + W43100" */
 fun Leg.title(): String =
     if (mode == Mode.TRAIN) number.ifEmpty { "Train" } else listOf(carrier, number).filter { it.isNotEmpty() }.joinToString(" ")
+
+/** The flight or train itself, if the leg has a change. */
+fun Segment.title(mode: Mode): String = if (mode == Mode.FLIGHT) "$carrier $number".trim() else number
 
 fun Leg.priceText(club: Boolean, adults: Int): String = if (mode == Mode.TRAIN && tariff == null) "about ${euros(fare)}" else cents(price(adults, club))
 

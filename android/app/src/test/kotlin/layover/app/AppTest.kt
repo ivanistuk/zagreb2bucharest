@@ -90,6 +90,30 @@ class SkyTest {
     }
 
     @Test
+    fun `every flight of a leg with a change has its own scene`() {
+        fun move(from: String, to: String, start: ZonedDateTime, end: ZonedDateTime) = Leg(Mode.TRANSFER, from, to, start, end, 5.0)
+        val trip = Trip(listOf(move("Zagreb", "ZAG", at(1, 17), at(1, 18)), VIA_BERGAMO, move("OTP", "Bucharest", at(2, 1), at(2, 2))), 1)
+        // The way to the airport comes with the first one, and the way from it with the last one.
+        assertEquals(listOf(Chapter(first = 0, last = 1), Chapter(first = 1, last = 2, flight = 1)), trip.chapters())
+        assertEquals(listOf("Ryanair", "Wizz Air Malta"), VIA_BERGAMO.segments.map { it.title(Mode.FLIGHT) })
+        // A bus or train goes on in the same one.
+        val train = Leg(Mode.TRAIN, "Zagreb", "Budapest", at(1, 8), at(1, 15), 30.0, segments = listOf(hop("HŽ", "Zagreb", "Gyékényes", at(1, 8), at(1, 10)), hop("MÁV", "Gyékényes", "Budapest", at(1, 11), at(1, 15))))
+        assertEquals(listOf(Chapter(first = 0, last = 0)), Trip(listOf(train), 1).chapters())
+    }
+
+    @Test
+    fun `a ride has the sky of the morning or evening it leaves in, or else the one half-way`() {
+        val trip = Trip(listOf(flight(hop("Ryanair", "ZAG", "OTP", at(1, 10), at(1, 12)))), 1)
+        fun mood(from: ZonedDateTime, to: ZonedDateTime) = trip.mood(from, to)
+        assertEquals(Mood.MORNING, mood(at(1, 8), at(1, 13)))
+        assertEquals(Mood.EVENING, mood(at(1, 17), at(1, 21)))
+        assertEquals(Mood.DAY, mood(at(1, 11), at(1, 13)))
+        assertEquals(Mood.EVENING, mood(at(1, 14), at(1, 18, 30)), "leaves by day and arrives at night")
+        assertEquals(Mood.NIGHT, mood(at(1, 22), at(2, 6)))
+        assertEquals(Mood.MORNING, mood(at(1, 5), at(1, 9)), "leaves at night and arrives by day")
+    }
+
+    @Test
     fun `a trip into another day names both days`() {
         fun days(start: ZonedDateTime, end: ZonedDateTime) = Trip(listOf(flight(hop("Ryanair", "ZAG", "OTP", start, end))), 1).days().plain()
         assertEquals("Mon 1 Feb", days(at(1, 8), at(1, 11)))
@@ -127,7 +151,7 @@ class FormatTest {
         val both = flight(*tickets.map { it.segments.single() }.toTypedArray()).copy(fare = 92.86, tickets = tickets, together = Offer(133.0, "kiwi"))
         val move = Leg(Mode.TRANSFER, "Zagreb", "ZAG", at(1, 8), at(1, 9), 14.4)
         val trip = Trip(listOf(move, both), 2)
-        assertEquals("€107" to "2 flight tickets, or €147 with one Kiwi booking", trip.priceText(true) to trip.bookingText(true))
+        assertEquals("€107" to "2 flight tickets, or €147 with Kiwi", trip.priceText(true) to trip.bookingText(true))
         assertEquals("ZAG–BGY €44.88, BGY–OTP €47.98", both.ticketPrices(true, 2)?.plain())
         assertTrue("they cost €133.00" in both.togetherText()!!)
         // Kiwi includes its protection in some bookings, so it isn't always extra.
@@ -136,7 +160,7 @@ class FormatTest {
         assertEquals("2 flight tickets", Trip(listOf(move, both.copy(together = null)), 2).bookingText(true))
         // Only Wizz Air's own price has the club discount, not Kiwi's.
         val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 64.0, "Wizz Air")), fare = 108.88)
-        assertEquals("€103" to "2 flight tickets, or €147 with one Kiwi booking", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
+        assertEquals("€103" to "2 flight tickets, or €147 with Kiwi", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
         val direct = Trip(listOf(move, VIA_BERGAMO), 2)
         assertEquals(listOf(null, null, null), listOf(direct.bookingText(true), VIA_BERGAMO.ticketPrices(true, 2), VIA_BERGAMO.togetherText()))
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 4), at(1, 7), 17.0)

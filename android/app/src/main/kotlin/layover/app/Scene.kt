@@ -1,16 +1,24 @@
 package layover.app
 
 import android.app.Activity
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -26,9 +34,14 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -52,35 +65,77 @@ fun Sun.mood(): Mood = when {
     else -> Mood.DAY
 }
 
-/** Whatever is in here gets colours that suit the sky behind it. */
+/** Whatever is in here gets colours that suit the sky behind it, or the usual ones where there's no sky. */
 @Composable
-fun MoodTheme(mood: Mood, content: @Composable () -> Unit) {
-    val ink = if (mood.dark) Color.White else Ink
-    val paper = if (mood.dark) Ink else Color.White
-    val panel = if (mood.dark) Color(0x24FFFFFF) else Color(0x66FFFFFF)
-    val colors = MaterialTheme.colorScheme.copy(
+fun MoodTheme(mood: Mood?, content: @Composable () -> Unit) {
+    val plain = MaterialTheme.colorScheme
+    val colors = mood?.colors(plain) ?: plain
+    MaterialTheme(colors) { CompositionLocalProvider(LocalContentColor provides colors.onBackground, content = content) }
+}
+
+private fun Mood.colors(plain: ColorScheme): ColorScheme {
+    val ink = if (dark) Color.White else Ink
+    val paper = if (dark) Ink else Color.White
+    val panel = if (dark) Color(0x24FFFFFF) else Color(0x66FFFFFF)
+    return plain.copy(
         primary = ink, onPrimary = paper, secondaryContainer = ink, onSecondaryContainer = paper,
-        background = mood.top, onBackground = ink, surface = mood.top, onSurface = ink,
-        onSurfaceVariant = if (mood.dark) Color(0xFFE6E0F4) else Color(0xFF34355F), tertiary = if (mood.dark) Color(0xFFFFD2C4) else Color(0xFF87190A),
+        background = top, onBackground = ink, surface = top, onSurface = ink,
+        onSurfaceVariant = if (dark) Color(0xFFE6E0F4) else Color(0xFF34355F), tertiary = if (dark) Color(0xFFFFD2C4) else Color(0xFF87190A),
         surfaceContainerLow = panel, surfaceContainerHighest = panel, outline = ink.copy(alpha = .7f), outlineVariant = ink.copy(alpha = .5f),
     )
-    MaterialTheme(colors) { CompositionLocalProvider(LocalContentColor provides ink, content = content) }
 }
 
 /** The clock and the battery at the top of the screen in a colour that can be seen on this sky. */
 @Composable
-fun StatusBar(mood: Mood) {
+private fun StatusBar(mood: Mood?) {
     val window = (LocalView.current.context as? Activity)?.window ?: return
     val usual = !isSystemInDarkTheme()
     DisposableEffect(window, mood, usual) {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
-        bars.isAppearanceLightStatusBars = !mood.dark
+        bars.isAppearanceLightStatusBars = mood?.dark?.not() ?: usual
         onDispose { bars.isAppearanceLightStatusBars = usual }
     }
 }
 
-/** What's to be seen at the lower edge of a scene. */
-enum class View(val height: Dp) { BUS(112.dp), TRAIN(112.dp), FLIGHT(112.dp), CITY(124.dp) }
+/** Knows which scene of a page is right below the bar at the top. What's above the scenes has the [first] sky. */
+@Stable
+class Horizon(private val scroll: ScrollState, private val first: Mood, private val density: Density) {
+    /** From where to where a scene goes without the ground, which looks like what follows, and how high the sky behind its text is. */
+    private data class Stretch(val top: Float, val sky: Float, val end: Float, val mood: Mood)
+
+    private val scenes = mutableStateMapOf<Int, Stretch>()
+    private val here by derivedStateOf { scenes.values.filter { scroll.value < it.end }.minByOrNull { it.top } }
+
+    /** The sky below the bar, or null after the last scene. */
+    val mood by derivedStateOf { if (scenes.isEmpty()) first else here?.mood }
+
+    fun place(i: Int, mood: Mood, view: View, top: Float, height: Int) = with(density) {
+        scenes[i] = Stretch(top, height - view.height.toPx(), top + height - view.ground.toPx(), mood)
+    }
+
+    /** The colour of the sky at the lower edge of the bar. Writing can be read on it everywhere, so not down to the horizon. */
+    fun color(plain: Color): Color = here?.let { lerp(it.mood.top, it.mood.middle, ((scroll.value - it.top) / it.sky).coerceIn(0f, 1f)) } ?: if (scenes.isEmpty()) first.top else plain
+}
+
+/** Tells the [horizon] where scene [i] of the page is. */
+fun Modifier.scene(horizon: Horizon, i: Int, mood: Mood, view: View): Modifier = onPlaced { horizon.place(i, mood, view, it.positionInParent().y, it.size.height) }
+
+@Composable
+fun rememberHorizon(scroll: ScrollState, first: Mood): Horizon {
+    val density = LocalDensity.current
+    return remember(scroll, first, density) { Horizon(scroll, first, density) }
+}
+
+/** What stays at the top while a page with scenes is scrolled. It goes on with the sky right below it. */
+@Composable
+fun SkyBar(horizon: Horizon, content: @Composable () -> Unit) {
+    val plain = MaterialTheme.colorScheme.background
+    StatusBar(horizon.mood)
+    Box(Modifier.drawBehind { drawRect(horizon.color(plain)) }) { MoodTheme(horizon.mood, content) }
+}
+
+/** What's to be seen at the lower edge of a scene, and how high the [ground] in it is. */
+enum class View(val height: Dp, val ground: Dp) { BUS(112.dp, 20.dp), TRAIN(112.dp, 20.dp), FLIGHT(112.dp, 0.dp), CITY(124.dp, 12.dp) }
 
 /** A part of the trip: what happens there, with the sky of that hour and a picture below. */
 @Composable

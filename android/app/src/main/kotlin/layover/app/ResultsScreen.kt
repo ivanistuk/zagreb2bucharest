@@ -1,5 +1,6 @@
 package layover.app
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -40,6 +41,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -89,6 +91,7 @@ private fun Middle(insets: PaddingValues, content: @Composable () -> Unit) {
 @Composable
 private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingValues) {
     var all by rememberSaveable { mutableStateOf(false) }
+    var sorting by rememberSaveable { mutableStateOf(false) }
     val club = model.settings.wizzClub
     val hourValue = model.settings.hourValue
     val period = model.period
@@ -115,11 +118,17 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
         if (result.trips.isNotEmpty()) {
             item(key = "sorting") {
                 Column {
-                    SliderHeader("Worth paying to save an hour", euros(hourValue.toDouble()))
-                    RouteSlider(hourValue, { v -> model.change { copy(hourValue = v.roundToInt().toFloat()) } }, 0f..40f, 0, "Worth paying to save an hour, for sorting")
+                    val worth = euros(hourValue.toDouble())
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!model.settings.form.cabinBag) FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Discount Club") })
-                        FilterChip(all, { all = !all }, { Text("Show all ${options.best.size}") })
+                        FilterChip(sorting, { sorting = !sorting }, { Text("$worth an hour") }, Modifier.semantics { contentDescription = "$worth worth paying to save an hour, change" })
+                        if (!model.settings.form.cabinBag) FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Club") })
+                        FilterChip(all, { all = !all }, { Text("All ${options.best.size}") }, Modifier.semantics { contentDescription = "Show all ${options.best.size} trips" })
+                    }
+                    AnimatedVisibility(sorting) {
+                        Column(Modifier.padding(top = 8.dp)) {
+                            SliderHeader("Worth paying to save an hour", worth)
+                            RouteSlider(hourValue, { v -> model.change { copy(hourValue = v.roundToInt().toFloat()) } }, 0f..40f, 0, "Worth paying to save an hour, for sorting")
+                        }
                     }
                 }
             }

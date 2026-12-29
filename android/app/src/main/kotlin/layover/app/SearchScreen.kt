@@ -1,7 +1,6 @@
 package layover.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
-import androidx.compose.material3.DateRangePickerDefaults
+import androidx.compose.material3.DateRangePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -50,12 +49,12 @@ import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +74,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import layover.City
@@ -105,15 +105,15 @@ fun SearchScreen(model: LayoverViewModel) {
     }
     // The sky as it is now where you start.
     val mood = remember(now, form.from) { sunAt(now, form.from?.lat ?: 46.0, form.from?.lon ?: 16.0).mood() }
-    StatusBar(mood)
+    val horizon = rememberHorizon(scroll, mood)
 
     Scaffold(bottomBar = { FindBar(enabled = form.from != null && form.to != null && form.from != form.to) { model.start() } }) { insets ->
         val direction = LocalLayoutDirection.current
         Column(Modifier.fillMaxSize().padding(start = insets.calculateStartPadding(direction), end = insets.calculateEndPadding(direction), bottom = insets.calculateBottomPadding())) {
-            Spacer(Modifier.fillMaxWidth().height(insets.calculateTopPadding()).background(mood.top))
+            SkyBar(horizon) { Spacer(Modifier.fillMaxWidth().height(insets.calculateTopPadding())) }
             Column(Modifier.verticalScroll(scroll)) {
                 val saved = model.savedTrips.isNotEmpty()
-                Scene(mood, View.BUS) {
+                Scene(mood, View.BUS, Modifier.scene(horizon, 0, mood, View.BUS)) {
                     Text(if (saved) "Saved trips" else "Where to?", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), style = MaterialTheme.typography.headlineLarge)
                 }
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -410,18 +410,25 @@ private fun CityScreen(label: String, find: suspend (String) -> List<City>, onCl
     }
 }
 
+private fun millis(day: LocalDate) = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+private fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+
+/** Weeks start on Monday, whatever the phone's language, just as the rest of the app is in English everywhere. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DatesDialog(start: LocalDate, end: LocalDate, onClose: () -> Unit, onPick: (LocalDate, LocalDate) -> Unit) {
-    fun millis(day: LocalDate) = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-    val today = remember { LocalDate.now() }
-    val state = rememberDateRangePickerState(
-        millis(start), millis(end), millis(start), today.year..today.year + 1,
+private fun calendar(start: Long?, end: Long?): DateRangePickerState {
+    val today = LocalDate.now()
+    return DateRangePickerState(
+        Locale.UK, start, end, start, today.year..today.year + 1,
         selectableDates = object : SelectableDates {
             override fun isSelectableDate(utcTimeMillis: Long) = day(utcTimeMillis) in today..today.plusDays(330)
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DatesDialog(start: LocalDate, end: LocalDate, onClose: () -> Unit, onPick: (LocalDate, LocalDate) -> Unit) {
+    val state = rememberSaveable(saver = listSaver({ listOf(it.selectedStartDateMillis, it.selectedEndDateMillis) }, { calendar(it[0], it[1]) })) { calendar(millis(start), millis(end)) }
     DatePickerDialog(
         onDismissRequest = onClose,
         confirmButton = {
@@ -434,9 +441,10 @@ private fun DatesDialog(start: LocalDate, end: LocalDate, onClose: () -> Unit, o
             state, Modifier.weight(1f), showModeToggle = false,
             title = { Text("Leave and arrive between", Modifier.padding(start = 24.dp, top = 20.dp), style = MaterialTheme.typography.labelLarge) },
             headline = {
-                DateRangePickerDefaults.DateRangePickerHeadline(
-                    state.selectedStartDateMillis, state.selectedEndDateMillis, state.displayMode, remember { DatePickerDefaults.dateFormatter() },
-                    Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp), // in line with the title
+                val (first, last) = state.selectedStartDateMillis to state.selectedEndDateMillis
+                Text(
+                    if (first == null) "Choose the first day" else "${day(first).short()} – ${last?.let { day(it).short() }.orEmpty()}",
+                    Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp), style = MaterialTheme.typography.titleLarge, // in line with the title
                 )
             },
             colors = DatePickerDefaults.colors(
