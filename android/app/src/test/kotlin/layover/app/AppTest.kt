@@ -100,6 +100,36 @@ class FormatTest {
     }
 
     @Test
+    fun `a night on the way has a link to places to stay`() {
+        fun nights(iata: String, city: String, country: String, arrive: ZonedDateTime, leave: ZonedDateTime, nights: Int, adults: Int = 2) = Trip(listOf(
+            flight(hop("Ryanair", "ZAG", iata, arrive.minusHours(3), arrive.minusHours(1))),
+            Leg(Mode.TRANSFER, iata, city, arrive.minusMinutes(30), arrive, 5.0), Leg(Mode.TRANSFER, city, iata, leave, leave.plusMinutes(30), 5.0),
+            flight(hop("Wizz Air", iata, "OTP", leave.plusHours(2), leave.plusHours(4))),
+        ), adults, listOf(Stay(city, nights, Duration.between(arrive, leave), country)))
+        fun Trip.search() = lodging(2)?.url?.substringAfter("?ss=")?.substringBefore("&group_children")
+
+        val trip = nights("FCO", "Rome", "IT", at(1, 21), at(2, 7), 1)
+        assertEquals("https://www.booking.com/searchresults.html?ss=Rome%2C+Italy&checkin=2027-02-01&checkout=2027-02-02&group_adults=2&no_rooms=1&group_children=0", trip.lodging(2)?.url)
+        assertEquals("Booking.com", trip.lodging(2)?.site)
+        assertEquals(listOf(null, null, null), listOf(0, 1, 3).map(trip::lodging))
+        // Whoever arrives after midnight still needs the bed from the day before.
+        for (late in listOf(at(2, 1), at(2, 3, 20))) {
+            assertEquals("Birmingham%2C+United+Kingdom&checkin=2027-02-01&checkout=2027-02-03&group_adults=1&no_rooms=1", nights("BHX", "Birmingham", "GB", late, at(3, 7), 2, 1).search())
+        }
+        // Trips that were saved earlier don't say which country it's in.
+        assertEquals("Milan", nights("MXP", "Milan", "", at(1, 21), at(2, 7), 1).search()?.substringBefore("&"))
+        assertNull(nights("FCO", "Rome", "IT", at(1, 10), at(1, 15), 0).search())
+
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
+        val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)
+        val byBus = Trip(listOf(bus, move, TO_BANEASA), 2, listOf(Stay("Budapest", 1, Duration.ofHours(27), "HU")))
+        assertTrue("?ss=Budapest%2C+Hungary&checkin=2027-02-01&checkout=2027-02-02&" in byBus.lodging(1)!!.url)
+        val onward = Trip(listOf(flight(hop("Ryanair", "ZAG", "BUD", at(1, 18), at(1, 19))), Leg(Mode.TRANSFER, "BUD", "Budapest", at(1, 19, 30), at(1, 20), 5.0), bus.copy(from = "Budapest", to = "Bucharest", depart = at(3, 7), arrive = at(3, 20))),
+            2, listOf(Stay("Budapest", 2, Duration.ofHours(35), "HU")))
+        assertTrue("?ss=Budapest%2C+Hungary&checkin=2027-02-01&checkout=2027-02-03&" in onward.lodging(2)!!.url)
+    }
+
+    @Test
     fun `a change of airport is a warning too`() {
         val leg = flight(hop("Wizz Air", "ZAG", "BGY", at(1, 8), at(1, 9)), hop("Wizz Air", "MXP", "OTP", at(1, 15), at(1, 18)))
         assertEquals("You land at BGY but leave from MXP, a different airport.", leg.warnings().first())

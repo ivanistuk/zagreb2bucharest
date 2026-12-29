@@ -142,6 +142,7 @@ class PlannerTest {
         val flights = listOf(flight(MONDAY.plusDays(2), "18:00", "19:30"))
         val one = search(rides, flights, q = query { copy(minNights = 1, maxNights = 1) }).trips.single()
         assertEquals(1, one.nights)
+        assertEquals("HU", one.stays.single().country)
         // Only the time in the city isn't travel: getting to the airport and waiting there is.
         assertEquals(moving(one), one.travelTime)
         assertTrue(one.elapsed > Duration.ofHours(30))
@@ -615,6 +616,7 @@ class PlannerTest {
         val trip = search(emptyList(), emptyList(), fares, query { copy(maxNights = 1) }).trips.single()
         assertEquals(listOf(Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER, Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER), trip.legs.map { it.mode })
         assertEquals("Bergamo" to 1, trip.stays.single().let { it.city to it.nights })
+        assertEquals(listOf("IT", "CH"), listOf(trip.stays.single().country, Airports["BSL"]?.cityCountry))
         assertEquals(listOf("BGY" to "Bergamo", "Bergamo" to "BGY"), trip.legs.subList(2, 4).map { it.from to it.to })
         assertEquals(moving(trip), trip.travelTime)
         assertTrue(trip.elapsed > Duration.ofHours(24))
@@ -834,9 +836,13 @@ class RecheckTest {
     fun `a saved trip stays the same`() {
         val night = Segment("ÖBB", "NJ 1", "", "", "Zagreb", "Zürich", at(FRIDAY, "20:00"), at(FRIDAY.plusDays(1), "09:00"), sleeper = true)
         val train = Leg(Mode.TRAIN, "Zagreb", "Zürich", night.depart, night.arrive.toOffsetDateTime().toZonedDateTime(), 80.0, segments = listOf(night), tariff = Tariff(FRIDAY, 3))
-        val trip = trip(bus, transfer, train, tickets).copy(stays = listOf(Stay("Budapest", 1, Duration.ofHours(19))))
+        val trip = trip(bus, transfer, train, tickets).copy(stays = listOf(Stay("Budapest", 1, Duration.ofHours(19), "HU")))
         val text = Json.encodeToString(trip)
         assertEquals(trip, Json.decodeFromString<Trip>(text))
+        // Before 1.17, stays had no country.
+        val old = text.replace(""","country":"HU"""", "")
+        assertTrue(old != text)
+        assertEquals("Budapest" to "", Json.decodeFromString<Trip>(old).stays.single().let { it.city to it.country })
         assertFailsWith<SerializationException> { Json.decodeFromString<Trip>(text.replace("PT19H", "19 hours")) }
     }
 }

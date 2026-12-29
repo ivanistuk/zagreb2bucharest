@@ -22,6 +22,9 @@ data class Airport(
     val lon: Double,
     val large: Boolean,
 ) {
+    /** The one the city is in. Basel's airport is across the border in France. */
+    val cityCountry: String get() = if (iata == "BSL") "CH" else country
+
     /** Whether a bus or train to the city runs all night. */
     val nightBus: Boolean get() = iata in Airports.nightBuses
 

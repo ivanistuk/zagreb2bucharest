@@ -89,9 +89,9 @@ data class Leg(
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
 }
 
-/** A stop in a [city] on the way, between a ride and a flight or between two flights. Its [time] leaves out getting to and from the airport and the wait there. */
+/** A stop in a [city] on the way, between a ride and a flight or between two flights. Its [time] leaves out getting to and from the airport and the wait there. Trips saved before 1.17 have no [country]. */
 @Serializable
-data class Stay(val city: String, val nights: Int, val time: Duration)
+data class Stay(val city: String, val nights: Int, val time: Duration, val country: String = "")
 
 /** Less [time] than [usual] at an [airport]: before a flight, or to [change] between two that are booked one by one. */
 @Serializable

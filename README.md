@@ -68,6 +68,9 @@ new one yourself. Kiwi's price can include its Connection Protection, which help
 flights that are booked one by one. One of them is Ryanair's, the other can be of any airline, such as Zagreb → Memmingen
 with Ryanair and on to Bucharest with Wizz Air the next day. With a cabin bag, the app doesn't look for these.
 
+**Places to stay:** lodging is never in the price. For every night on the way, a trip has a button that opens Booking.com,
+in its app if you have it, with the city, the dates and the number of people filled in.
+
 **Time at the airport** before a flight is 2 hours, unless you choose another time from 1 to 3 hours. After a bus or
 train, the app adds 45 minutes in case it's late.
 

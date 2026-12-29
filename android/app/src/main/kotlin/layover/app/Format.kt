@@ -1,8 +1,10 @@
 package layover.app
 
+import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -14,6 +16,7 @@ import layover.Mode
 import layover.OfflineException
 import layover.SourceException
 import layover.Squeeze
+import layover.Stay
 import layover.Trip
 import layover.WizzClub
 import layover.price
@@ -209,15 +212,19 @@ fun Trip.tightText(): String? {
     return (squeezes.map { it.text() } + advice).joinToString(". ")
 }
 
+/** The stay of one or more nights before leg [i], if there's one. It's spent in the city, so not right before or after a flight. */
+private fun Trip.nightsBefore(i: Int): Stay? {
+    if (i == 0 || legs[i - 1].mode == Mode.FLIGHT || legs[i].mode == Mode.FLIGHT) return null
+    return stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1)?.takeIf { it.nights > 0 }
+}
+
 /** What the time before leg [i] is for, or null when there's hardly any. */
 fun Trip.pauseBefore(i: Int): String? {
     val pause = Duration.between(legs[i - 1].arrive, legs[i].depart)
-    // A night on the way is spent in the city, so not right before or after a flight.
-    val inCity = legs[i - 1].mode != Mode.FLIGHT && legs[i].mode != Mode.FLIGHT
-    val stay = if (inCity) stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1) else null
+    val stay = nightsBefore(i)
     return when {
         pause.toMinutes() < 5 -> null
-        stay != null && stay.nights > 0 -> "${pause.short()} in ${stay.city}"
+        stay != null -> "${pause.short()} in ${stay.city}"
         legs[i].mode == Mode.FLIGHT -> "${pause.short()} until the flight"
         legs[i].mode == Mode.BUS -> "${pause.short()} until the bus"
         legs[i].mode == Mode.TRAIN -> "${pause.short()} until the train"
@@ -302,6 +309,18 @@ fun Leg.links(adults: Int): List<BookingLink> = buildList {
     together?.let { add(BookingLink("Kiwi for both", it.url, best = false)) }
     if (isWizz) add(BookingLink("Wizz Air", wizzUrl(adults)))
     if (url.isNotEmpty()) add(BookingLink(site(), url, best = !isWizz, appUrl = appUrl(adults)))
+}
+
+/** Where to look for a bed for the nights before leg [i], or null if there are none. Booking.com's app takes links to its website. */
+fun Trip.lodging(i: Int): BookingLink? {
+    val stay = nightsBefore(i) ?: return null
+    // The nights are counted from here, also from 2:45 at an airport: whoever arrives before 3:00 still needs a bed for the night that's under way.
+    val arrive = legs.take(i).last { it.mode != Mode.TRANSFER }.arrive
+    val checkIn = arrive.toLocalDate().minusDays(if (arrive.toLocalTime() < LocalTime.of(3, 0)) 1 else 0)
+    // With the country, as there's more than one Birmingham.
+    val place = URLEncoder.encode(listOf(stay.city, country(stay.country)).filter { it.isNotEmpty() }.joinToString(", "), "UTF-8")
+    val query = "ss=$place&checkin=$checkIn&checkout=${checkIn.plusDays(stay.nights.toLong())}"
+    return BookingLink("Booking.com", "https://www.booking.com/searchresults.html?$query&group_adults=$adults&no_rooms=1&group_children=0")
 }
 
 /** Ryanair's app only takes links of its own kind, which aren't documented: a search with the values separated by colons. */

@@ -70,6 +70,7 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
     val others = othersOf(model, open)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val context = LocalContext.current
+    val links = LocalUriHandler.current
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     Scaffold(snackbarHost = { SnackbarHost(messages) }, topBar = {
@@ -105,6 +106,9 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
             trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
             trip.legs.forEachIndexed { i, leg ->
                 if (i > 0) trip.pauseBefore(i)?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
+                trip.lodging(i)?.let { link ->
+                    FilledTonalButton(onClick = { link.open(links::openUri) }, Modifier.padding(start = 16.dp)) { Text("Open ${link.site}") }
+                }
                 if (leg.mode == Mode.TRANSFER) TransferRow(leg) else LegCard(leg, trip.adults, club)
             }
             trip.ticketsText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }

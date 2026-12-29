@@ -45,7 +45,8 @@ data class Result(val trips: List<Trip>, val notes: List<String>, val checked: C
 data class Hub(val airport: Airport, val stops: List<Stop>, val byTrain: Boolean = false) {
     data class Stop(val city: City, val km: Double)
 
-    val name: String get() = stops.maxBy { it.city.popularity }.city.name
+    val city: City get() = stops.maxBy { it.city.popularity }.city
+    val name: String get() = city.name
     val rideMinutes: Int get() = stops.minOf { it.city.rideMinutes }
     val priceHint: Double get() = stops.mapNotNull { it.city.priceHint }.minOrNull() ?: 25.0
 
@@ -341,7 +342,7 @@ class Planner(
                     listOf(q to q, q.tight to q, q to q.tight, q.tight to q.tight).firstNotNullOfOrNull { (first, then) ->
                         val arrive = afterFlight(airport.city, a, km, q)
                         val leave = beforeFlight(airport.city, b, km, then)
-                        val stay = Stay(airport.city, nightsBetween(a.arrive, b.depart), Duration.between(arrive.arrive, leave.depart))
+                        val stay = Stay(airport.city, nightsBetween(a.arrive, b.depart), Duration.between(arrive.arrive, leave.depart), airport.cityCountry)
                         Trip(listOf(toAirport(q.origin, home, a, first), a, arrive, leave, b, fromAirport(q.destination, away, b, q)), q.adults, listOf(stay))
                             .takeIf { arrive.arrive <= leave.depart && allowed(it, q) }?.marked(q)
                     }
@@ -428,7 +429,7 @@ class Planner(
                 val leave = if (nightsBetween(ride.arrive, flight.depart) == 0) move
                 else transfer(stop.city.name, airport.iata, flight.depart.minusMinutes(q.airportMinutes + move.duration.toMinutes()), stop.km, q)
                 if (ready > flight.depart) null
-                else Trip(listOf(ride, leave, flight), q.adults, listOf(Stay(hub.name, nightsBetween(ride.arrive, flight.depart), Duration.between(ride.arrive, leave.depart))))
+                else Trip(listOf(ride, leave, flight), q.adults, listOf(Stay(hub.name, nightsBetween(ride.arrive, flight.depart), Duration.between(ride.arrive, leave.depart), hub.city.country)))
             } }
     }
 
@@ -438,7 +439,7 @@ class Planner(
             .flatMap { day -> rides.trips(stop.city, q.destination, day, hub.byTrain, both) { ride ->
                 val move = transfer(airport.iata, stop.city.name, flight.arrive.plusMinutes(EXIT_MINUTES), stop.km, q)
                 if (move.arrive.plusMinutes(q.delayMinutes) > ride.depart) null
-                else Trip(listOf(flight, move, ride), q.adults, listOf(Stay(hub.name, nightsBetween(flight.arrive, ride.depart), Duration.between(move.arrive, ride.depart))))
+                else Trip(listOf(flight, move, ride), q.adults, listOf(Stay(hub.name, nightsBetween(flight.arrive, ride.depart), Duration.between(move.arrive, ride.depart), hub.city.country)))
             } }
     }
 
