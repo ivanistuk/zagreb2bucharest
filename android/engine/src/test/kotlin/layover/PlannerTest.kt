@@ -8,6 +8,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -736,6 +737,16 @@ class PlannerTest {
     }
 
     @Test
+    fun `getting to and from an airport takes as long as its train`() = runTest {
+        val berlin = City("ber", "Berlin", "DE", 52.518, 13.406)
+        val there = search(emptyList(), listOf(flight(FRIDAY, "12:00", "14:00").copy(from = "BER", to = "OTP")), q = query { copy(origin = berlin) }).trips.single().legs
+        assertEquals(35, there.first().duration.toMinutes())
+        assertEquals(there[1].depart.minusMinutes(query().airportMinutes.toLong()), there.first().arrive) // neither early nor late
+        val back = search(emptyList(), listOf(flight(FRIDAY, "12:00", "14:00").copy(from = "ZAG", to = "BER")), q = query { copy(destination = berlin) }).trips.single().legs
+        assertEquals(35, back.last().duration.toMinutes())
+    }
+
+    @Test
     fun `trips that have already left are gone`() = runTest {
         val rides = listOf(bus(FRIDAY, "07:30", "12:20"), bus(FRIDAY, "09:30", "14:20"))
         suspend fun at(now: Instant) = search(rides, listOf(flight(FRIDAY, "20:00", "21:30")), q = query { copy(now = now) }).trips.size
@@ -1208,6 +1219,20 @@ class GeoTest {
         assertEquals(listOf(10.0, 2.4), listOf(price(44.5, "BGY"), price(5.0, "BGY")))
         assertEquals(36, Airports.fares.size)
         for ((iata, fare) in Airports.fares) assertTrue(iata in Airports.all && fare.km in 3.0..50.0 && fare.price in 0.5..20.0, iata)
+    }
+
+    @Test
+    fun `getting to a known airport takes as long as its bus or train, and elsewhere it's a guess`() {
+        fun minutes(km: Double, airport: String?) = transferEstimate(km, airport).minutes
+        assertEquals(listOf(45L, 87L, 87L), listOf(minutes(40.1, "LGW"), minutes(40.1, null), minutes(40.1, "SKP")))
+        assertEquals(10, minutes(1.0, "LGW")) // the bus stops there
+        // Bratislava's airport is used from Vienna too, and Milan's time is no help in Bergamo.
+        assertEquals(listOf(35L, 105L, 65L, 22L), listOf(minutes(4.2, "BTS"), minutes(62.6, "BTS"), minutes(44.5, "BGY"), minutes(4.0, "BGY")))
+        assertEquals(15, Airports.times.size)
+        for ((iata, times) in Airports.times) for (time in times) {
+            assertTrue(iata in Airports.all && time.km in 3.0..65.0 && time.minutes in 15..120 && time.minutes % 5 == 0L, iata)
+            assertTrue(abs(time.minutes - transferEstimate(time.km).minutes) >= 10, iata)
+        }
     }
 
     @Test

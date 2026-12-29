@@ -63,6 +63,14 @@ object Airports {
      */
     internal val fares: Map<String, CityFare> by lazy { table("airport_fares.csv") { f -> f[0] to CityFare(f[1].toDouble(), f[2].toDouble()) }.toMap() }
 
+    /**
+     * How long a usual cheap bus or train takes to a city, with half the time between two of them as the wait, rounded up
+     * to 5 minutes. About 50 airports were checked in December 2026. These are the ones where the guess was at least 10 minutes off.
+     */
+    internal val times: Map<String, List<CityTime>> by lazy {
+        table("airport_times.csv") { f -> f[0] to CityTime(f[1].toDouble(), f[2].toLong()) }.groupBy({ it.first }, { it.second })
+    }
+
     internal val zones: Map<String, String> = """
         AL Europe/Tirane|AM Asia/Yerevan|AT Europe/Vienna|AZ Asia/Baku|BA Europe/Sarajevo|BE Europe/Brussels
         BG Europe/Sofia|CH Europe/Zurich|CY Asia/Nicosia|CZ Europe/Prague|DE Europe/Berlin|DK Europe/Copenhagen
@@ -133,21 +141,32 @@ fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     return 12742 * asin(sqrt(a))
 }
 
-/** A [price] per person between an airport and the centre of its city, [km] away. */
-internal data class CityFare(val km: Double, val price: Double) {
+/** Something known about the way between an airport and the centre of a city, [km] away. */
+internal sealed interface CityWay {
+    val km: Double
+
     /** Whether a place at that distance is in the same city. Milan's fare is no help in Bergamo, next to the airport. */
     fun covers(distance: Double) = abs(distance - km) <= maxOf(3.0, km / 4)
 }
 
+/** A [price] per person. */
+internal data class CityFare(override val km: Double, val price: Double) : CityWay
+
+/** How many [minutes] it takes, with the wait. */
+internal data class CityTime(override val km: Double, val minutes: Long) : CityWay
+
 data class Transfer(val minutes: Long, val pricePerPerson: Double)
 
 /**
- * A rough guess for public transport between a bus stop or city centre and an airport [km] away. If it's known which
- * [airport] and what people pay there, the price is a real one.
+ * Public transport between a bus stop or city centre and an [airport] [km] away. The time and the price are real ones where
+ * they're known, and otherwise a rough guess.
  */
 fun transferEstimate(km: Double, airport: String? = null): Transfer =
     if (km < 3) Transfer(10, 0.0) // the bus stops at the airport itself
-    else Transfer((15 + 1.8 * km).roundToLong(), Airports.fares[airport]?.takeIf { it.covers(km) }?.price ?: (((1.5 + 0.17 * km) * 10).roundToInt() / 10.0))
+    else Transfer(
+        Airports.times[airport]?.find { it.covers(km) }?.minutes ?: (15 + 1.8 * km).roundToLong(),
+        Airports.fares[airport]?.takeIf { it.covers(km) }?.price ?: (((1.5 + 0.17 * km) * 10).roundToInt() / 10.0),
+    )
 
 /**
  * Roughly what a taxi to or from an airport [km] away costs, for up to [TAXI_SEATS] people. Fitted to the fares

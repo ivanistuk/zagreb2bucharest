@@ -171,8 +171,11 @@ an update of Ryanair's app can break it.
 usual bus or train to the city. For Zagreb, that's a ticket for city bus 290, not the quicker airport shuttle for about €8. The fares are in
 `android/engine/src/main/resources/layover/airport_fares.csv`, with where each one was seen: 16 on the
 site of the operator, the airport or the city, most others in travel guides. For Paris, it's the price planned for 2027. They were checked in
-December 2026, with other currencies converted at the rates of 28 December, and need updating by hand about once a year. For all other airports, the app guesses the price from the distance. Travel times
-are always a guess.
+December 2026, with other currencies converted at the rates of 28 December, and need updating by hand about once a year. For all other airports, the app guesses the price from the distance.
+
+Travel times are guessed from the distance too, except for 15 airports, such as Milan Malpensa, London Gatwick and
+Bratislava. Of about 50 airports compared with real timetables in December 2026, those are the ones where the guess was
+at least 10 minutes off. Their times are in `airport_times.csv` in the same folder, and include the usual wait for a bus or train.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such

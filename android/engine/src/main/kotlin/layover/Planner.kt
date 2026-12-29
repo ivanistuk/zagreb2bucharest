@@ -597,7 +597,7 @@ class Planner(
                 .groupBy({ it.first }, { it.second })
                 .map { (airport, stops) ->
                     // For trains, the quickest station. For buses, the stop nearest the airport and the biggest city around it.
-                    if (byTrain) Hub(airport, listOf(stops.minBy { it.city.rideMinutes + transferEstimate(it.km).minutes }), byTrain = true)
+                    if (byTrain) Hub(airport, listOf(stops.minBy { it.city.rideMinutes + transferEstimate(it.km, airport.iata).minutes }), byTrain = true)
                     else Hub(airport, listOf(stops.minBy { it.km }, stops.maxBy { it.city.popularity }).distinct())
                 }
                 .sortedWith(compareBy({ !it.airport.large }, { it.rideMinutes }))
@@ -677,7 +677,7 @@ class Planner(
             val zone = flight.depart.zone
             val arrive = first.plusMinutes(quickest(stop, hub)).withZoneSameInstant(zone)
             val slowest = last.plusMinutes(if (hub.byTrain) MINUTES_PER_DAY else (q.maxRideHours * 60).toLong()).withZoneSameInstant(zone)
-            return arrive.plusMinutes(q.delayMinutes + transferEstimate(stop.km).minutes + q.airportMinutes) <= flight.depart &&
+            return arrive.plusMinutes(q.delayMinutes + transferEstimate(stop.km, hub.airport.iata).minutes + q.airportMinutes) <= flight.depart &&
                 (both || nightsBetween(arrive, flight.depart) >= q.minNights) && nightsBetween(slowest, flight.depart) <= q.maxNights &&
                 inDates(day.atTime(23, 59).atZone(q.origin.zone), flight.arrive, q)
         }
@@ -685,7 +685,7 @@ class Planner(
         /** The same for a ride after the flight. */
         private fun couldFollow(day: LocalDate, stop: Hub.Stop, hub: Hub, flight: Leg, both: Boolean, q: Query): Boolean {
             val (first, last) = departures(day, stop.city, hub, q)
-            return flight.arrive.plusMinutes(EXIT_MINUTES + q.delayMinutes + transferEstimate(stop.km).minutes) <= last &&
+            return flight.arrive.plusMinutes(EXIT_MINUTES + q.delayMinutes + transferEstimate(stop.km, hub.airport.iata).minutes) <= last &&
                 (both || nightsBetween(flight.arrive, last) >= q.minNights) && nightsBetween(flight.arrive, first) <= q.maxNights &&
                 inDates(flight.depart, first.plusMinutes(quickest(stop, hub)).withZoneSameInstant(q.destination.zone), q)
         }
@@ -732,7 +732,7 @@ class Planner(
         }
 
         private fun beforeFlight(city: String, flight: Leg, km: Double, q: Query): Leg =
-            transfer(city, flight.from, flight.depart.minusMinutes(q.airportMinutes + transferEstimate(km).minutes), km, q)
+            transfer(city, flight.from, flight.depart.minusMinutes(q.airportMinutes + transferEstimate(km, flight.from).minutes), km, q)
 
         private fun afterFlight(city: String, flight: Leg, km: Double, q: Query): Leg =
             transfer(flight.to, city, flight.arrive.plusMinutes(EXIT_MINUTES), km, q)

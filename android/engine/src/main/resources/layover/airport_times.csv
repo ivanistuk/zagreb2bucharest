@@ -1,0 +1,17 @@
+iata,km,minutes,ride,seen on
+ARN,36,70,Flygbussarna,Transitous
+BER,20,35,airport express train,Transitous
+BGY,45,65,bus to Milan's central station,"omio.com, 50 to 60 minutes"
+BTS,4,35,"bus 61, from Bratislava",Transitous
+BTS,63,105,"bus, from Vienna",Transitous
+CRL,44,65,Flibco bus to Brussels-Midi,"flibco.com, 55 to 60 minutes every 20"
+DTM,11,45,AirportExpress bus,Transitous
+FCO,23,45,regional train,Transitous
+FRA,8.3,20,S-Bahn,Transitous
+GRZ,9,20,S-Bahn,Transitous
+LGW,40,45,Thameslink or Southern,Transitous
+MXP,40,70,bus or train to Milan's central station,"Transitous for the train, omio.com for the bus"
+NRN,62,105,"train to Weeze and bus SW1, from Düsseldorf",Transitous
+OSL,37,45,Vy train,"Transitous, vy.no"
+STR,7,45,S-Bahn,Transitous
+TRS,30,45,regional train,Transitous
