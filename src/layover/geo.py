@@ -7,6 +7,8 @@ from functools import lru_cache
 from importlib import resources
 from zoneinfo import ZoneInfo
 
+AT_AIRPORT_KM = 3  # a bus stop this close is at the airport itself
+
 _TZ = {
     "AL": "Europe/Tirane", "AM": "Asia/Yerevan", "AT": "Europe/Vienna", "AZ": "Asia/Baku",
     "BA": "Europe/Sarajevo", "BE": "Europe/Brussels", "BG": "Europe/Sofia", "CH": "Europe/Zurich",
@@ -69,6 +71,6 @@ def airports_near(lat: float, lon: float, radius_km: float) -> list[tuple[Airpor
 def transfer_estimate(km: float) -> tuple[int, float]:
     """Rough (minutes, EUR per person) by public transport between a city's
     centre or bus station and an airport `km` away in a straight line."""
-    if km < 3:  # the bus stops at the airport itself
+    if km < AT_AIRPORT_KM:  # the bus stops at the airport itself
         return 10, 0.0
     return round(15 + 1.8 * km), round(1.5 + 0.17 * km, 1)

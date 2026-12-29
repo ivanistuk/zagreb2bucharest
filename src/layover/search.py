@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from .geo import Airport, airports, airports_near, distance_km, transfer_estimate
+from .geo import AT_AIRPORT_KM, Airport, airports, airports_near, distance_km, transfer_estimate
 from .http import SourceError
 from .models import Leg, Trip, nights_between
 from .sources.flixbus import City, FlixBus
@@ -27,6 +27,9 @@ from .sources.ryanair import Ryanair
 HOME_AIRPORT_KM = 45  # airports this close belong to the city itself
 HUB_AIRPORT_KM = 65  # how far a layover city's airport may be from its bus stop
 EXIT_MINUTES = 30  # from landing to leaving the airport
+CITY_KM = 20  # roughly from an airport to its city, if that is unknown
+FAR_KM = 100  # farther than any airport is from its city
+BEFORE_RIDE = 15  # at the stop before a bus leaves
 # City-wide codes Ignav accepts. It doesn't know Bucharest's (BUH).
 METRO = {"LHR": "LON", "LGW": "LON", "STN": "LON", "LTN": "LON",
          "CDG": "PAR", "ORY": "PAR", "FCO": "ROM", "CIA": "ROM", "MXP": "MIL", "LIN": "MIL"}
@@ -292,23 +295,58 @@ class Search:
             after = [_from_airport(destination, b, flight, q)] if not c.bus_last else None
             if c.bus_first:
                 for ride, stop, km in self._hub_rides(c.bus_first, flight, q, origin, None):
+                    nights = nights_between(ride.arrive, flight.depart)
+                    town = self._town(c.bus_first, a, km) if nights else None
+                    if town:  # from a stop at the airport, it's into the city and back
+                        into = _transfer(a.iata, town[0], ride.arrive, town[1], q)
+                        back = _before_flight(town[0], a, flight, town[1], q)
+                        if into.arrive <= back.depart:
+                            trips.append(Trip((ride, into, back, flight, *after), town[0], nights,
+                                              back.depart - into.arrive))
+                            continue
                     move = _transfer(stop.name, a.iata, ride.arrive, km, q)
                     ready = move.arrive + timedelta(minutes=q.delay_minutes + q.airport_minutes)
                     if ready <= flight.depart:
-                        nights = nights_between(ride.arrive, flight.depart)
                         if nights:  # head for the airport on the day of the flight
                             move = _before_flight(stop.name, a, flight, km, q)
                         trips.append(Trip((ride, move, flight, *after), c.bus_first.name, nights,
                                           move.depart - ride.arrive))
             elif c.bus_last:
                 for ride, stop, km in self._hub_rides(c.bus_last, flight, q, None, destination):
-                    move = _transfer(b.iata, stop.name, flight.arrive + timedelta(minutes=EXIT_MINUTES), km, q)
+                    nights = nights_between(flight.arrive, ride.depart)
+                    landed = flight.arrive + timedelta(minutes=EXIT_MINUTES)
+                    town = self._town(c.bus_last, b, km) if nights else None
+                    if town:
+                        into = _transfer(b.iata, town[0], landed, town[1], q)
+                        back = _transfer(town[0], b.iata, ride.depart - timedelta(minutes=BEFORE_RIDE) - into.duration,
+                                         town[1], q)
+                        if into.arrive <= back.depart:
+                            trips.append(Trip((*before, flight, into, back, ride), town[0], nights,
+                                              back.depart - into.arrive))
+                            continue
+                    move = _transfer(b.iata, stop.name, landed, km, q)
                     if move.arrive + timedelta(minutes=q.delay_minutes) <= ride.depart:
-                        trips.append(Trip((*before, flight, move, ride), c.bus_last.name,
-                                          nights_between(flight.arrive, ride.depart), ride.depart - move.arrive))
+                        trips.append(Trip((*before, flight, move, ride), c.bus_last.name, nights,
+                                          ride.depart - move.arrive))
             else:
                 trips.append(Trip((*before, flight, *after)))
         return trips
+
+    def _town(self, hub: Hub, airport: Airport, km: float) -> tuple[str, float] | None:
+        """Where to spend a night if the bus stops at the airport itself: the city, and
+        how far that is. None for a stop in the city."""
+        if km >= AT_AIRPORT_KM:
+            return None
+        far = max(km for _, km in hub.stops)
+        if far >= AT_AIRPORT_KM:
+            return hub.name, far
+        try:
+            city = self.flixbus.find_city(airport.city)
+        except SourceError:
+            city = None
+        away = distance_km(city.lat, city.lon, airport.lat, airport.lon) if city else CITY_KM
+        # Farther away, it's another city of the same name.
+        return airport.city, max(away if away <= FAR_KM else CITY_KM, AT_AIRPORT_KM)
 
     def _exact(self, c: Candidate, q: Query) -> list[Leg]:
         stops = 0 if c.bus_first or c.bus_last else None

@@ -67,6 +67,12 @@ data class Settings(
     val form: Form = Form(),
     val recent: List<Form> = emptyList(),
 ) {
+    /** Places from recent searches to choose as one end: those that were that end come first. The two that are chosen already aren't there. */
+    fun known(from: Boolean): List<Place> {
+        val (ends, others) = recent.mapNotNull { if (from) it.from else it.to } to recent.mapNotNull { if (from) it.to else it.from }
+        return (ends + others).distinctBy { it.id }.filter { it.id != form.from?.id && it.id != form.to?.id }
+    }
+
     fun remember(search: Form) = copy(form = search, recent = (listOf(search) + recent.filter { it.fromToday() != search }).take(6))
 }
 

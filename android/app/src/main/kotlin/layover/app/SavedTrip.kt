@@ -34,6 +34,8 @@ data class SavedTrip(
     val missing: Leg? = null,
     val watched: Boolean = false,
     val known: Trip? = null,
+    /** What it cost at each check, at most once a day. Empty until the first one, and for trips saved before 1.26. */
+    val prices: List<Price> = emptyList(),
 ) {
     val key: String get() = first.savedKey(cabinBag)
 
@@ -46,7 +48,13 @@ data class SavedTrip(
     /** Whether it can go from the list. */
     fun isOver(now: Instant): Boolean = trip.arrive.toInstant() + KEEP < now
 
-    fun with(again: Recheck, now: Instant) = copy(first = first.numbered(again.trip), trip = again.trip, checked = again.checked ?: now, missing = again.missing)
+    fun with(again: Recheck, now: Instant, zone: ZoneId = ZoneId.systemDefault()) = copy(
+        first = first.numbered(again.trip), trip = again.trip, checked = again.checked ?: now, missing = again.missing,
+        prices = if (again.missing != null) prices else history().adding(again.trip.at(again.checked ?: now), zone),
+    )
+
+    /** How the price has moved since it was saved, the oldest first. */
+    fun history(): List<Price> = prices.ifEmpty { listOfNotNull(first.at(savedAt), checked?.takeIf { it > savedAt && missing == null }?.let(trip::at)) }
 
     /** "Was €111 when you saved it", "The bus at 07:30 isn't for sale any more" or "The flight at 11:05 now leaves at 11:20". Null when nothing has changed. */
     fun news(club: Boolean): String? = missing?.missingText()
@@ -63,6 +71,34 @@ data class SavedTrip(
         }
         return trip.movesSince(seen) + listOfNotNull(price)
     }
+}
+
+/** What a trip cost at that [time], in [full] and with the Wizz [club]. */
+@Serializable
+data class Price(val time: Instant, val full: Double, val club: Double) {
+    fun of(club: Boolean): Double = if (club) this.club else full
+}
+
+private fun Trip.at(time: Instant) = Price(time, price(false), price(true))
+
+/** With the price of [now]. Of each day, only the last one stays, and of a price that stays the same only when that began and ended. The first one is from when the trip was saved. */
+private fun List<Price>.adding(now: Price, zone: ZoneId): List<Price> {
+    fun Price.sameAs(other: Price) = full == other.full && club == other.club
+    fun Price.day() = time.atZone(zone).toLocalDate()
+    val before = if (size > 1 && last().day() == now.day()) dropLast(1) else this
+    val goesOn = before.size > 1 && before.takeLast(2).all { it.sameAs(now) }
+    return (if (goesOn) before.dropLast(1) else before) + now
+}
+
+/** Whether there's anything to see in the line of these prices. */
+fun List<Price>.move(club: Boolean): Boolean = distinctBy { euroCount(it.of(club)) }.size > 1
+
+/** "Lowest €96 on 3 Jan, highest €120 on 12 Jan", without the days if it's all one day. The latest day counts if a price was there more than once. */
+fun List<Price>.extremes(club: Boolean, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun Price.day() = time.atZone(zone).toLocalDate()
+    val oneDay = first().day() == last().day()
+    fun text(price: Double) = euros(price) + if (oneDay) "" else " on ${last { euroCount(it.of(club)) == euroCount(price) }.day().dayAndMonth()}"
+    return "Lowest ${text(minOf { it.of(club) })}, highest ${text(maxOf { it.of(club) })}"
 }
 
 /** A smaller change in euros isn't worth a message. */

@@ -424,26 +424,49 @@ class Planner(
 
     /** A ride to the [hub], then the flight. */
     private suspend fun starts(flight: Leg, airport: Airport, hub: Hub, both: Boolean, q: Query, rides: Rides): List<Trip> = hub.stops.flatMap { stop ->
+        val town = town(stop, airport, hub, q)
         gaps(q, both).map { flight.depart.toLocalDate().minusDays(it) }.filter { it in q.start..q.end && couldLeave(it, stop, hub, flight, both, q) }
             .flatMap { day -> rides.trips(q.origin, stop.city, day, hub.byTrain, both) { ride ->
                 val move = transfer(stop.city.name, airport.iata, ride.arrive, stop.km, q)
                 val ready = move.arrive.plusMinutes(q.delayMinutes + q.airportMinutes)
+                val nights = nightsBetween(ride.arrive, flight.depart)
+                // From a stop at the airport, it's into the city and back.
+                if (nights > 0 && town != null) {
+                    val into = transfer(airport.iata, town.name, ride.arrive, town.km, q)
+                    val back = beforeFlight(town.name, flight, town.km, q)
+                    if (into.arrive <= back.depart) return@trips Trip(listOf(ride, into, back, flight), q.adults, listOf(Stay(town.name, nights, Duration.between(into.arrive, back.depart), hub.city.country)))
+                }
                 // When staying the night, head for the airport on the day of the flight.
-                val leave = if (nightsBetween(ride.arrive, flight.depart) == 0) move
-                else transfer(stop.city.name, airport.iata, flight.depart.minusMinutes(q.airportMinutes + move.duration.toMinutes()), stop.km, q)
+                val leave = if (nights == 0) move else beforeFlight(stop.city.name, flight, stop.km, q)
                 if (ready > flight.depart) null
-                else Trip(listOf(ride, leave, flight), q.adults, listOf(Stay(hub.name, nightsBetween(ride.arrive, flight.depart), Duration.between(ride.arrive, leave.depart), hub.city.country)))
+                else Trip(listOf(ride, leave, flight), q.adults, listOf(Stay(hub.name, nights, Duration.between(ride.arrive, leave.depart), hub.city.country)))
             } }
     }
 
     /** The flight, then a ride from the [hub]. */
     private suspend fun ends(flight: Leg, airport: Airport, hub: Hub, both: Boolean, q: Query, rides: Rides): List<Trip> = hub.stops.flatMap { stop ->
+        val town = town(stop, airport, hub, q)
         gaps(q, both).map { flight.arrive.toLocalDate().plusDays(it) }.filter { it in q.start..q.end && couldFollow(it, stop, hub, flight, both, q) }
             .flatMap { day -> rides.trips(stop.city, q.destination, day, hub.byTrain, both) { ride ->
-                val move = transfer(airport.iata, stop.city.name, flight.arrive.plusMinutes(EXIT_MINUTES), stop.km, q)
+                val move = afterFlight(stop.city.name, flight, stop.km, q)
+                val nights = nightsBetween(flight.arrive, ride.depart)
+                if (nights > 0 && town != null) {
+                    val into = afterFlight(town.name, flight, town.km, q)
+                    val back = transfer(town.name, airport.iata, ride.depart.minusMinutes(BEFORE_RIDE + into.duration.toMinutes()), town.km, q)
+                    if (into.arrive <= back.depart) return@trips Trip(listOf(flight, into, back, ride), q.adults, listOf(Stay(town.name, nights, Duration.between(into.arrive, back.depart), hub.city.country)))
+                }
                 if (move.arrive.plusMinutes(q.delayMinutes) > ride.depart) null
-                else Trip(listOf(flight, move, ride), q.adults, listOf(Stay(hub.name, nightsBetween(flight.arrive, ride.depart), Duration.between(move.arrive, ride.depart), hub.city.country)))
+                else Trip(listOf(flight, move, ride), q.adults, listOf(Stay(hub.name, nights, Duration.between(move.arrive, ride.depart), hub.city.country)))
             } }
+    }
+
+    private class Town(val name: String, val km: Double)
+
+    /** Where to spend a night if this [stop] of the [hub] is at the airport itself: the city, and how far that is. Null for a stop in the city. */
+    private suspend fun town(stop: Hub.Stop, airport: Airport, hub: Hub, q: Query): Town? {
+        if (stop.km >= LEAST_KM || q.maxNights == 0) return null
+        val km = hub.stops.first { it.city == hub.city }.km
+        return if (km >= LEAST_KM) Town(hub.name, km) else Town(airport.city, maxOf(kmToCity(airport), LEAST_KM))
     }
 
     /** The last day with a train timetable, or null if there's none for these dates. */
@@ -561,6 +584,7 @@ class Planner(
         private const val NO_TRAINS = "Trains are missing"
         private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         private const val EXIT_MINUTES = 30L // from landing to leaving the airport
+        private const val BEFORE_RIDE = 15L // at the stop before a bus leaves
         private val FIRST_BUS: LocalTime = LocalTime.of(4, 30) // from midnight until then, most airports have no bus or train
         private const val LISTED_UNTIL = 3 // FlixBus lists a day's buses until at least this hour of the next morning
         private const val MINUTES_PER_DAY = 24 * 60L

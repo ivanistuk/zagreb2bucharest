@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,6 +64,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** What's on screen. The key of a trip tells it from others, whatever it costs by now. */
+private sealed interface Page {
+    data object Form : Page
+    data class Results(val search: Int, val period: Period?) : Page
+    data class Trip(val key: String) : Page
+}
+
 @Composable
 private fun App(model: LayoverViewModel) {
     val search = model.search
@@ -73,12 +79,19 @@ private fun App(model: LayoverViewModel) {
     BackHandler(enabled = search != null || open != null) { model.back() }
     // Keeps the scroll position and "Show all" while a trip is open.
     val screens = rememberSaveableStateHolder()
-    when {
-        // Another trip starts at the top.
-        open != null -> key(open.trip.key()) { TripScreen(model, open, open.from?.route ?: route) }
-        search == null -> screens.SaveableStateProvider("search") { SearchScreen(model) }
-        else -> model.period.let { period ->
-            screens.SaveableStateProvider("results ${model.searchCount} ${period?.start}") { ResultsScreen(model, search, period?.text() ?: route) }
+    val page = when {
+        open != null -> Page.Trip(open.trip.key())
+        search != null -> Page.Results(model.searchCount, model.period)
+        else -> Page.Form
+    }
+    Pages(page, { if (it is Page.Trip) 3 else if (it is Page.Results) if (it.period == null) 1 else 2 else 0 }) { shown ->
+        when (shown) {
+            // Another trip starts at the top.
+            is Page.Trip -> latest(open?.takeIf { shown == page })?.let { TripScreen(model, it, it.from?.route ?: route) }
+            is Page.Results -> latest(search?.takeIf { model.searchCount == shown.search })?.let {
+                screens.SaveableStateProvider("results ${shown.search} ${shown.period?.start}") { ResultsScreen(model, it, shown.period, shown.period?.text() ?: route) }
+            }
+            Page.Form -> screens.SaveableStateProvider("search") { SearchScreen(model) }
         }
     }
 }

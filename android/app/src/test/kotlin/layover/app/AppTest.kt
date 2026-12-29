@@ -88,6 +88,14 @@ class SkyTest {
         val soon = Trip(listOf(move("Zagreb", "ZAG", at(1, 8), at(1, 9)), flight(hop("Ryanair", "ZAG", "BUD", at(1, 10), at(1, 11))), move("BUD", "Budapest", at(1, 12), at(1, 13)), bus.copy(depart = at(1, 14))), 1)
         assertEquals(listOf(Chapter(first = 0, last = 2), Chapter(first = 3, last = 3)), soon.chapters())
         assertEquals(trip.legs.indices.toList(), trip.chapters().filter { it.before == null }.flatMap { (it.first..it.last) })
+        // From a stop at the airport, you go into the city for the night and back.
+        val there = Trip(listOf(bus, move("BUD", "Budapest", at(1, 21), at(1, 22))) + trip.legs.drop(1), 1, trip.stays)
+        assertEquals(listOf(Chapter(first = 0, last = 1), Chapter(before = 2), Chapter(first = 2, last = 4)), there.chapters())
+        assertEquals(listOf(null, "18 h in Budapest", "1 h until the flight"), (1..3).map { there.pauseBefore(it)?.plain() })
+        assertEquals(listOf(true, false), there.parts().filter { it.mode == null }.map { it.night })
+        val after = Trip(listOf(flight(hop("Ryanair", "ZAG", "BUD", at(1, 10), at(1, 11))), move("BUD", "Budapest", at(1, 12), at(1, 13)), move("Budapest", "BUD", at(2, 9), at(2, 10)), bus.copy(depart = at(2, 10, 15), arrive = at(2, 14))), 1, trip.stays)
+        assertEquals(listOf(Chapter(first = 0, last = 1), Chapter(before = 2), Chapter(first = 2, last = 3)), after.chapters())
+        assertEquals(listOf("20 h in Budapest", "15 min until the bus"), (2..3).map { after.pauseBefore(it)?.plain() })
     }
 
     @Test
@@ -600,10 +608,60 @@ class SavedTripTest {
     }
 
     @Test
+    fun `a saved trip remembers how its price has moved`() {
+        val zone = ZoneId.of("Europe/Zagreb")
+        fun later(days: Long, hours: Long = 0) = time.plus(Duration.ofDays(days)).plus(Duration.ofHours(hours))
+        fun SavedTrip.at(fare: Double, days: Long, hours: Long = 0) = with(Recheck(priced(fare), later(days, hours)), later(days, hours), zone)
+        fun SavedTrip.line() = history().map { euroCount(it.full) }
+        assertEquals(listOf(114), saved.line())
+        val day = saved.at(40.0, 1)
+        assertEquals(listOf(114, 114), day.line())
+        assertFalse(day.history().move(false))
+        // Of each day only the last price stays, and of the same one for days only the first and the last day.
+        val week = day.at(52.0, 2).at(50.0, 2, 3).at(50.0, 3).at(50.0, 5).at(35.0, 6).at(60.0, 7)
+        assertEquals(listOf(114, 114, 124, 124, 109, 134), week.line())
+        assertEquals(listOf(later(2, 3), later(5)), week.history().subList(2, 4).map { it.time })
+        assertTrue(week.history().move(false))
+        assertEquals("Lowest €109 on 3 Jan, highest €134 on 4 Jan", week.history().extremes(false, zone).plain())
+        assertEquals("Lowest €114, highest €126", saved.at(52.0, 0, 1).history().extremes(false, zone).plain())
+        // Nobody knows what it would cost while it isn't for sale.
+        assertEquals(week.line(), week.with(Recheck(priced(60.0), later(8), bus), later(8), zone).line())
+        // One from before the prices were kept starts with what it knows.
+        assertEquals(listOf(114, 126), saved.copy(trip = priced(52.0), checked = later(1)).line())
+        assertEquals(listOf(114, 126, 114), saved.copy(trip = priced(52.0), checked = later(1)).at(40.0, 2).line())
+        assertEquals(week, Json.decodeFromString<SavedTrip>(Json.encodeToString(week)))
+    }
+
+    @Test
     fun `a saved trip goes a day after it's over`() {
         assertEquals(listOf(false, true), listOf(at(2, 7, 29), at(2, 7, 30)).map { saved.hasLeft(it.toInstant()) })
         assertEquals(listOf(false, true), listOf(at(3, 19, 59), at(3, 20, 1)).map { saved.isOver(it.toInstant()) })
         assertEquals(listOf(null, "On the way now", "On the way now", "This trip is over"), listOf(at(2, 7, 29), at(2, 7, 30), at(2, 19, 59), at(2, 20)).map { trip.leftText(it.toInstant()) })
+    }
+
+    @Test
+    fun `the options say what they are set to`() {
+        val zagreb = Place("a", "Zagreb", "HR", 45.8, 16.0)
+        val form = Form(zagreb, null, "2027-01-08", "2027-01-31", minNights = 0, maxNights = 1, maxRideHours = 7.5f, adults = 2)
+        val settings = Settings(wizzClub = true, airportMinutes = 60, form = form)
+        assertEquals("0 to 1 night on the way, 2 adults", settings.optionsTitle())
+        assertEquals("Rides up to 7 h 30 min · 1 h at the airport · trains · Wizz club", settings.optionsText(true).plain())
+        // The club doesn't count with a cabin bag.
+        val other = settings.copy(airportMinutes = 105, form = Form(adults = 1, avoidNight = true, cabinBag = true, trains = false))
+        assertEquals("No night on the way, 1 adult", other.optionsTitle())
+        assertEquals("Rides up to 5 h · 1 h 45 min at the airport · no trains · not at night · cabin bag", other.optionsText(true).plain())
+        assertEquals("Rides up to 5 h · 1 h 45 min at the airport · not at night · cabin bag", other.optionsText(false).plain())
+        assertEquals("Fri 8 Jan – Sun 31 Jan · 0 to 1 night · 2 adults · rides up to 7 h 30 min", form.describe().plain())
+    }
+
+    @Test
+    fun `the places of recent searches can be chosen again`() {
+        fun place(name: String) = Place(name, name, "HR", 0.0, 0.0)
+        fun form(from: String, to: String) = Form(place(from), place(to))
+        val settings = Settings(form = form("Zagreb", "Bucharest"), recent = listOf(form("Zagreb", "Bucharest"), form("Zagreb", "Lisbon"), form("Split", "Zagreb"), form("Zagreb", "Porto")))
+        assertEquals(listOf("Lisbon", "Porto", "Split"), settings.known(from = false).map { it.name })
+        assertEquals(listOf("Split", "Lisbon", "Porto"), settings.known(from = true).map { it.name })
+        assertEquals(emptyList(), Settings().known(from = true))
     }
 
     @Test

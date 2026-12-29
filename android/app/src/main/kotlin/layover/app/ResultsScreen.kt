@@ -1,7 +1,10 @@
 package layover.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -25,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,11 +46,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -63,12 +68,12 @@ import layover.rankTight
 import layover.week
 
 @Composable
-fun ResultsScreen(model: LayoverViewModel, search: Search, title: String) {
+fun ResultsScreen(model: LayoverViewModel, search: Search, period: Period?, title: String) {
     val messages = remember { SnackbarHostState() }
     Scaffold(
         snackbarHost = { SnackbarHost(messages) },
         // It's for the whole search, so it isn't there with only one weekend of it on screen.
-        topBar = { BackBar(title, model::back) { if (search is Search.Done && model.period == null) WatchButton(model, messages) } },
+        topBar = { BackBar(title, model::back) { if (search is Search.Done && period == null) WatchButton(model, messages) } },
     ) { insets ->
         when (search) {
             is Search.Running -> Middle(insets) {
@@ -90,7 +95,7 @@ fun ResultsScreen(model: LayoverViewModel, search: Search, title: String) {
                 Text(search.message, textAlign = TextAlign.Center)
                 Button(onClick = { model.start() }) { Text("Try again") }
             }
-            is Search.Done -> Trips(model, search, insets)
+            is Search.Done -> Trips(model, search, period, insets)
         }
     }
 }
@@ -124,17 +129,17 @@ private fun Middle(insets: PaddingValues, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingValues) {
+private fun Trips(model: LayoverViewModel, found: Search.Done, period: Period?, insets: PaddingValues) {
     var all by rememberSaveable { mutableStateOf(false) }
     var sorting by rememberSaveable { mutableStateOf(false) }
     val club = model.settings.wizzClub
     val hourValue = model.settings.hourValue
-    val period = model.period
     val closer = model.closer
     val search = remember(found, closer, period) { found.with(closer, period) }
     val result = search.result
     val options = remember(result, club, hourValue) { Options(result.trips, hourValue.toDouble(), club) }
-    val groups = remember(options, all) { options.ranked(all) }
+    val groups = remember(options) { options.ranked(all = false) }
+    val rest = remember(options, all) { if (all) options.ranked(all = true).mapValues { (nights, trips) -> trips - groups[nights].orEmpty().toSet() } else emptyMap() }
     val tight = remember(result, club, hourValue) { rankTight(result.tight, result.trips, hourValue.toDouble(), club) }
     val looking = model.lookingAt.takeIf { period == null }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -147,11 +152,10 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
             start = insets.calculateStartPadding(direction) + SIDE, end = insets.calculateEndPadding(direction) + SIDE,
             top = insets.calculateTopPadding() + 8.dp, bottom = insets.calculateBottomPadding() + 24.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (period == null && model.periods.size > 1) item(key = "periods") { Periods(model, result.trips, unit) }
+        if (period == null && model.periods.size > 1) part("periods") { Periods(model, result.trips, unit) }
         if (result.trips.isNotEmpty()) {
-            item(key = "sorting") {
+            part("sorting") {
                 Column {
                     val worth = euros(hourValue.toDouble())
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,7 +172,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
                 }
             }
         } else if (search.finished && looking == null) {
-            item { Text(if (tight.isEmpty()) "No trips found" else "Only tight trips found", style = MaterialTheme.typography.titleLarge) }
+            part { Text(if (tight.isEmpty()) "No trips found" else "Only tight trips found", style = MaterialTheme.typography.titleLarge) }
         }
         val progress = when {
             search.refreshing -> "Checking the prices again, up to a minute"
@@ -177,39 +181,50 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
             search.next == Step.TRAINS -> "Looking for trains, up to a minute"
             else -> "Trying longer ways, up to a minute"
         }
-        if (progress != null) item(key = "progress") {
+        if (progress != null) part("progress") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Text(progress, color = muted)
             }
         }
-        if (progress == null) item(key = "checked") {
+        if (progress == null) part("checked") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(result.checked?.text().orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = muted)
                 TextButton(onClick = model::refresh) { Text("Refresh") }
             }
         }
-        items(result.notes) { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
+        for (note in result.notes) part { Text(note, style = MaterialTheme.typography.bodyMedium, color = muted) }
         for ((nights, trips) in groups) {
-            if (groups.size > 1 || nights > 0) item(key = "nights $nights") {
+            if (groups.size > 1 || nights > 0) part("nights $nights") {
                 GroupHeader(if (nights == 0) "Without a night on the way" else "With ${nights(nights)} on the way", "Lodging isn't in the price".takeIf { nights > 0 })
             }
             trips(trips, "$nights") { trip -> TripCard(trip, club, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
+            // Those that another one beats don't need a picture.
+            val others = rest[nights].orEmpty()
+            if (others.isNotEmpty()) {
+                part("others $nights") { GroupHeader(if (others.size == 1) "1 other" else "${others.size} others, best first", "The times are without the stay".takeIf { nights > 0 }) }
+                trips(others, "others $nights", joined = true) { trip -> TripRow(trip, club, first = trip === others.first(), last = trip === others.last()) { model.open(trip, result.checked) } }
+            }
         }
         if (tight.isNotEmpty()) {
-            item(key = "tight") { GroupHeader("Tight, but cheaper or quicker", "Less time than you asked for. If you miss a flight, you pay for a new one yourself.") }
+            part("tight") { GroupHeader("Tight, but cheaper or quicker", "Less time than you asked for. If you miss a flight, you pay for a new one yourself.") }
             trips(tight, "tight") { trip -> TripCard(trip, club) { model.open(trip, result.checked) } }
         }
-        if ((result.trips + tight).any { it.byTrain }) item { TrainCredit() }
+        if ((result.trips + tight).any { it.byTrain }) part { TrainCredit() }
     }
 }
 
-/** Each trip has a key, so that the ones on screen stay there when others are added above them. */
-private fun LazyListScope.trips(trips: List<Trip>, group: String, card: @Composable (Trip) -> Unit) {
+/** Each trip has a key, so that the ones on screen stay there when others are added above them. There's no space between [joined] ones. */
+private fun LazyListScope.trips(trips: List<Trip>, group: String, joined: Boolean = false, card: @Composable (Trip) -> Unit) {
     val same = mutableMapOf<String, Int>()
     val keys = trips.map { trip -> trip.key().let { key -> "$group $key ${same.merge(key, 1, Int::plus)}" } }
-    itemsIndexed(trips, key = { i, _ -> keys[i] }) { _, trip -> card(trip) }
+    itemsIndexed(trips, key = { i, _ -> keys[i] }) { i, trip -> Box(Modifier.padding(bottom = if (joined && i < trips.lastIndex) 0.dp else SPACE)) { card(trip) } }
 }
+
+/** Between the parts of the list. */
+private val SPACE = 12.dp
+
+private fun LazyListScope.part(key: Any? = null, content: @Composable () -> Unit) = item(key) { Box(Modifier.padding(bottom = SPACE)) { content() } }
 
 @Composable
 private fun GroupHeader(title: String, detail: String?) {
@@ -282,6 +297,26 @@ private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick:
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             listOfNotNull(trip.permitText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.discountText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+        }
+    }
+}
+
+/** One of several short rows, which look like one card from the [first] to the [last]. */
+@Composable
+private fun TripRow(trip: Trip, club: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val (top, bottom) = (if (first) 20.dp else 0.dp) to if (last) 20.dp else 0.dp
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(MaterialTheme.colorScheme.surfaceContainerLow).clickable(role = Role.Button, onClick = onClick)) {
+        if (!first) HorizontalDivider(Modifier.padding(start = 16.dp))
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(trip.whenText(), style = MaterialTheme.typography.titleMedium)
+                Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(trip.priceText(club), style = MaterialTheme.typography.titleLarge)
+                Text(trip.travelTime.short(), style = MaterialTheme.typography.bodySmall, color = muted)
+            }
         }
     }
 }

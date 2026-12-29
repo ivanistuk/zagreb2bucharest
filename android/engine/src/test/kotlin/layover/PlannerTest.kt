@@ -155,6 +155,55 @@ class PlannerTest {
     }
 
     @Test
+    fun `a night after a bus to the airport takes the way into the city and back`() = runTest {
+        val airport = Airports["BUD"]!!
+        val stop = City("bud2", "Budapest Airport", "HU", airport.lat + 0.005, airport.lon, 220, 16.0, 50)
+        /** Buses that only go to the airport itself. With [town], the city has a stop, too. */
+        fun ground(town: Boolean, vararg rides: Leg) = object : GroundSource by FakeGround(emptyList()) {
+            override suspend fun reachable(city: City) = listOfNotNull(stop, BUDAPEST.takeIf { town })
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = rides.filter { stop in listOf(from, to) && it.depart.toLocalDate() == day }
+        }
+        val there = bus(MONDAY.plusDays(1), "07:30", "12:20").copy(to = "Budapest Airport")
+        val out = flight(MONDAY.plusDays(2), "18:00", "19:30")
+        suspend fun trips(town: Boolean, change: Query.() -> Query, vararg rides: Leg = arrayOf(there)) =
+            Planner(ground(town, *rides), FakeFlights(listOf(out, flight(MONDAY.plusDays(1), "18:00", "19:30"))), FakeFares()).search(query { copy(maxNights = 1).change() }).trips
+        val (night, day) = trips(town = true, { this }).sortedByDescending { it.nights }
+        assertEquals(listOf("Zagreb-Budapest Airport", "BUD-Budapest", "Budapest-BUD", "BUD-BBU", "BBU-Bucharest").joinToString(), night.legs.joinToString { "${it.from}-${it.to}".replace("Népliget", "").trim() })
+        val (into, back) = night.legs.subList(1, 3)
+        // Both cost what people pay there, and take as long as each other.
+        assertEquals(listOf(6.8, 6.8), listOf(into.fare, back.fare))
+        assertEquals(into.duration, back.duration)
+        assertTrue(into.duration.toMinutes() in 30..50)
+        assertEquals(at(MONDAY.plusDays(1), "12:20") to at(MONDAY.plusDays(2), "16:00"), into.depart to back.arrive)
+        assertEquals(listOf(Stay("Budapest", 1, Duration.between(into.arrive, back.depart), "HU")), night.stays)
+        assertEquals(moving(night), night.travelTime)
+        // On the same day, it's only a walk.
+        assertEquals(listOf("Budapest Airport-BUD" to 0.0), day.legs.subList(1, 2).map { "${it.from}-${it.to}" to it.fare })
+        // If FlixBus doesn't go to the city itself, that's as far as cities usually are.
+        assertEquals(listOf("BUD-Budapest", "Budapest-BUD"), trips(town = false, { copy(minNights = 1) }).single().legs.subList(1, 3).map { "${it.from}-${it.to}" })
+        // Without the time to go into the city, you stay at the airport.
+        val late = bus(MONDAY.plusDays(1), "20:00", "23:50").let { it.copy(to = "Budapest Airport", arrive = it.arrive.plusMinutes(175)) }
+        val soon = Planner(ground(true, late), FakeFlights(listOf(flight(MONDAY.plusDays(2), "06:00", "07:30"))), FakeFares()).search(query { copy(minNights = 1, maxNights = 1, maxRideHours = 9.0) }).trips.single()
+        assertEquals(listOf(0.0), soon.legs.filter { it.to == "BUD" }.map { it.fare })
+    }
+
+    @Test
+    fun `a night before a bus from the airport takes the way into the city and back`() = runTest {
+        val airport = Airports["BUD"]!!
+        val stop = City("bud2", "Budapest Airport", "HU", airport.lat + 0.005, airport.lon, 220, 16.0, 50)
+        val ground = object : GroundSource by FakeGround(emptyList()) {
+            override suspend fun reachable(city: City) = if (city == BUCHAREST) listOf(stop, BUDAPEST) else emptyList()
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = listOf(bus(FRIDAY, "09:00", "13:00").copy(from = "Budapest Airport", to = "Bucharest")).filter { from == stop && it.depart.toLocalDate() == day }
+        }
+        val first = flight(FRIDAY.minusDays(1), "12:00", "13:00").copy(from = "ZAG", to = "BUD")
+        val trip = Planner(ground, FakeFlights(listOf(first)), FakeFares()).search(query { copy(minNights = 1, maxNights = 1) }).trips.single()
+        assertEquals("Zagreb-ZAG, ZAG-BUD, BUD-Budapest, Budapest-BUD, Budapest Airport-Bucharest", trip.legs.joinToString { "${it.from}-${it.to}" })
+        assertEquals(listOf(6.8, 6.8), trip.legs.subList(2, 4).map { it.fare })
+        assertEquals(at(FRIDAY, "08:45"), trip.legs[3].arrive)
+        assertEquals(Duration.between(trip.legs[2].arrive, trip.legs[3].depart), trip.stays.single().time)
+    }
+
+    @Test
     fun `the same flight from two sources is listed once at the lower price`() = runTest {
         val trips = search(
             listOf(bus(FRIDAY, "07:30", "12:20")), listOf(flight(FRIDAY, "18:00", "19:30", 37.0)),

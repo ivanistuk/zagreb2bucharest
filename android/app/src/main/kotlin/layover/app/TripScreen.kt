@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
+import layover.Airports
 import layover.Leg
 import layover.Mode
 import layover.Options
@@ -102,6 +103,7 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                             listOfNotNull(before?.let { trip.movesSince(it.first) }?.takeIf { it.isNotEmpty() }?.joinToString(". ", postfix = "."), before?.difference(trip, club))
                         )
                     news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
+                    saved?.history()?.takeIf { it.move(club) }?.let { PriceHistory(it, club) }
                     if (saved != null && !saved.hasLeft(now)) WatchSwitch(saved.watched, messages, model::watch)
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
                 }
@@ -227,7 +229,7 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
                     val goesOn = i == chapter.first && chapter.flight > 0
                     if (i > 0 && !goesOn && trip.nightsBefore(i) == null) trip.pauseBefore(i)?.let { note(it) }
                     if (leg.mode == Mode.TRANSFER) {
-                        Transfer(leg, timed = i > 0 && trip.legs[i - 1].mode != Mode.FLIGHT)
+                        Transfer(leg, timed = i > 0 && leg.from !in Airports.all)
                         continue
                     }
                     val hops = leg.hops()

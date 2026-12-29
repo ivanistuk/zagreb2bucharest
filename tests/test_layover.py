@@ -162,6 +162,52 @@ def test_a_night_between_the_flight_and_the_bus():
     assert trip.travel_hours == pytest.approx(moving_hours(trip)) and trip.elapsed_hours > 24
 
 
+AT_THE_AIRPORT = City("lis", "Budapest Airport", "HU", 47.433, 19.262, 235, 16, 100)
+
+
+class ToTheAirport(FakeFlix):
+    """Buses between Zagreb and Budapest stop only at its airport."""
+
+    def __init__(self, rides, back=False, stops=(AT_THE_AIRPORT,)):
+        super().__init__(rides)
+        self.back, self.stops = back, list(stops)
+
+    def find_city(self, name):
+        return BUDAPEST if name == "Budapest" else super().find_city(name)
+
+    def reachable(self, city):
+        return self.stops if city is (BUCHAREST if self.back else ZAGREB) else []
+
+    def rides(self, a, b, day, adults):
+        stop, home = (a, b) if self.back else (b, a)
+        return [r for r in self._rides if r.depart.date() == day and stop is AT_THE_AIRPORT
+                and home is (BUCHAREST if self.back else ZAGREB)]
+
+
+@pytest.mark.parametrize("stops", [(AT_THE_AIRPORT,), (AT_THE_AIRPORT, BUDAPEST)])
+def test_a_night_after_a_bus_to_the_airport_takes_the_way_into_the_city_and_back(stops):
+    q = Query("Zagreb", "Bucharest", MONDAY, MONDAY + timedelta(days=6), max_nights=1)
+    rides = [bus(FRIDAY, "07:30", "12:20")]
+    same_day, next_day = (flight(FRIDAY + timedelta(days=n), "18:00", "19:30") for n in (0, 1))
+    found = {t.nights: t for t in Search(
+        ToTheAirport(rides, stops=stops), FakeKiwi([same_day, next_day]), NoRyanair()).run(q).trips}
+    assert [x.mode for x in found[0].legs] == ["bus", "transfer", "flight", "transfer"] and not found[0].legs[1].price
+    ride, into, back, *_ = found[1].legs
+    assert (into.origin, into.destination, back.origin, back.destination) == ("BUD", "Budapest", "Budapest", "BUD")
+    assert into.depart == ride.arrive and back.arrive == at(FRIDAY + timedelta(days=1), "16:00")
+    assert into.price == back.price > 0 and found[1].price == pytest.approx(found[0].price + 2 * into.price)
+    assert found[1].travel_hours == pytest.approx(moving_hours(found[1]))
+
+
+def test_a_night_before_a_bus_from_the_airport_takes_the_way_into_the_city_and_back():
+    there = flight(FRIDAY - timedelta(days=1), "18:00", "19:00", a="ZAG", b="BUD")
+    q = Query("Zagreb", "Bucharest", MONDAY, MONDAY + timedelta(days=6), max_nights=1, max_ride_hours=14)
+    (trip,) = Search(ToTheAirport([bus(FRIDAY, "09:00", "22:00")], back=True), FakeKiwi([there]), NoRyanair()).run(q).trips
+    assert [x.mode for x in trip.legs] == ["transfer", "flight", "transfer", "transfer", "bus"] and trip.nights == 1
+    assert trip.legs[2].destination == trip.legs[3].origin == "Budapest"
+    assert trip.legs[3].arrive == at(FRIDAY, "08:45")
+
+
 def test_weekend_only():
     q = Query("a", "b", MONDAY, MONDAY + timedelta(days=13), weekend=True)
     assert allowed(trip(10, 5, at(FRIDAY, "16:30")), q)

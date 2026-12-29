@@ -81,6 +81,8 @@ fun Trip.days(): String = when {
     arrive.month == depart.month -> "${depart.day().substringBeforeLast(NBSP)}$NBSP– ${arrive.day()}"
     else -> "${depart.day()}$NBSP– ${arrive.day()}"
 }
+/** "Fri 22 – Sat 23 Jan, 23:59 – 13:30" */
+fun Trip.whenText(): String = "${days()}, ${depart.time()}$NBSP–$NBSP${arrive.time()}"
 fun LocalDate.short(): String = format(DAY)
 fun LocalDate.dayAndMonth(): String = format(SHORT)
 
@@ -246,6 +248,9 @@ fun Trip.tightText(): String? {
 /** The stay of one or more nights before leg [i], if there's one. It's spent in the city, so not right before or after a flight. */
 internal fun Trip.nightsBefore(i: Int): Stay? {
     if (i == 0 || legs[i - 1].mode == Mode.FLIGHT || legs[i].mode == Mode.FLIGHT) return null
+    // With a way into the city and one back from it, the night is between the two.
+    fun isWay(leg: Int) = legs.getOrNull(leg)?.mode == Mode.TRANSFER
+    if (!isWay(i - 1) && isWay(i) && isWay(i + 1) || isWay(i - 2) && isWay(i - 1) && !isWay(i)) return null
     return stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1)?.takeIf { it.nights > 0 }
 }
 
@@ -255,13 +260,13 @@ internal fun Trip.nightsBefore(i: Int): Stay? {
  */
 internal data class Chapter(val before: Int? = null, val first: Int = 0, val last: Int = -1, val flight: Int = 0)
 
-/** Leaving the airport still belongs to the flight, and getting to one already does. */
+/** Leaving an airport still belongs to the flight or ride that got there, and getting to one already does to the next. */
 internal fun Trip.chapters(): List<Chapter> {
     val all = mutableListOf<Chapter>()
     var travelled = true
     legs.forEachIndexed { i, leg ->
         if (nightsBefore(i) != null) all += Chapter(before = i)
-        val leaving = leg.mode == Mode.TRANSFER && i > 0 && legs[i - 1].mode == Mode.FLIGHT
+        val leaving = leg.mode == Mode.TRANSFER && i > 0 && (legs[i - 1].mode == Mode.FLIGHT || legs[i - 1].isRide && legs.getOrNull(i + 1)?.mode == Mode.TRANSFER)
         val open = all.lastOrNull()?.takeIf { it.before == null && (leaving || !travelled) }
         if (open != null) all[all.lastIndex] = open.copy(last = i) else all += Chapter(first = i, last = i)
         if (leg.mode == Mode.FLIGHT) for (flight in 1 until leg.segments.size) all += Chapter(first = i, last = i, flight = flight)
@@ -409,6 +414,43 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
 }
+
+/** "0 to 1 night" */
+fun nightsLabel(low: Int, high: Int) = when {
+    high == 0 -> "None"
+    low == high -> nights(low)
+    else -> "$low to ${nights(high)}"
+}
+
+fun hoursLabel(hours: Float) = Duration.ofMinutes((hours * 60).toLong()).short()
+
+/** What sets a recent search apart. */
+fun Form.describe(): String = listOf(
+    "${startDate.short()} – ${endDate.short()}",
+    if (weekendOnly) "weekends" else null,
+    if (maxNights > 0) nightsLabel(minNights, maxNights) else null,
+    if (adults > 1) people(adults) else null,
+    if (maxRideHours != 5f) "rides up to ${hoursLabel(maxRideHours)}" else null,
+    if (!trains) "no trains" else null,
+    if (avoidNight) "not at night" else null,
+    if (cabinBag) "cabin bag" else null,
+).inOneLine()
+
+/** "0 to 1 night on the way, 2 adults" */
+fun Settings.optionsTitle(): String = (if (form.maxNights == 0) "No night" else nightsLabel(form.minNights, form.maxNights)) + " on the way, ${people(form.adults)}"
+
+/** The other options: "Rides up to 7 h 30 min · 1 h at the airport · trains · Wizz club" */
+fun Settings.optionsText(hasTrains: Boolean): String = listOf(
+    "Rides up to ${hoursLabel(form.maxRideHours)}",
+    "${Duration.ofMinutes(airportMinutes.toLong()).short()} at the airport",
+    if (!hasTrains) null else if (form.trains) "trains" else "no trains",
+    if (form.avoidNight) "not at night" else null,
+    if (form.cabinBag) "cabin bag" else null,
+    if (wizzClub && !form.cabinBag) "Wizz club" else null,
+).inOneLine()
+
+/** Lines break only between the parts, and after "Rides up to", which is too long for one line of large text. */
+private fun List<String?>.inOneLine() = filterNotNull().joinToString("$NBSP· ") { it.replace(' ', NBSP).replace("up${NBSP}to$NBSP", "up${NBSP}to ") }
 
 /** What a message about a search is about: "Zagreb → Bucharest, 2 adults" */
 fun Form.about(): String = "$route, ${people(adults)}"

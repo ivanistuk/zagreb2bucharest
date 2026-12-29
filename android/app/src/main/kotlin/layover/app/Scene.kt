@@ -90,6 +90,7 @@ private fun Mood.colors(plain: ColorScheme): ColorScheme {
 private fun StatusBar(mood: Mood?) {
     val window = (LocalView.current.context as? Activity)?.window ?: return
     val usual = !isSystemInDarkTheme()
+    if (!LocalIsCurrent.current) return // the next page has its own already
     DisposableEffect(window, mood, usual) {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.isAppearanceLightStatusBars = mood?.dark?.not() ?: usual

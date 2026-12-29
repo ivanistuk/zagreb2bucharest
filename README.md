@@ -76,6 +76,12 @@ December 2026, stand in `android/engine/src/main/kotlin/layover/Uk.kt` and need 
 flights that are booked one by one. One of them is Ryanair's, the other can be of any airline, such as Zagreb → Memmingen
 with Ryanair and on to Bucharest with Wizz Air the next day. With a cabin bag, the app doesn't look for these.
 
+If a bus or train stops at the airport and there's a night until the flight, or between a flight and a bus from the airport, the app
+counts the way into the city and back.
+
+**Options:** nights, the longest ride, the time at the airport, trains, people and discounts are behind one line on the first screen,
+which says what they're set to. Tap it to change them. When you choose a city, those of your recent searches are listed first.
+
 **Places to stay:** lodging is never in the price. For every night on the way, a trip has a button that opens Booking.com,
 in its app if you have it, with the city, the dates and the number of people filled in.
 
@@ -97,14 +103,17 @@ and a line above the trips says which one it's at. You can use the results in th
 next. With more than eight, the app does this for the eight with the lowest prices, and for any other one that you tap.
 Leaving the app can stop these searches.
 
-**All** lists every flight once, with the bus or train that's best for what an hour is worth to you. The button next to it,
-such as "€7 an hour", changes that amount. If others fit the
-same flight, the trip says how many, and its screen lists them.
+**All** lists every flight once, with the bus or train that's best for what an hour is worth to you. The best trips have a picture,
+and the others stand below them in short rows. The button next to it, such as "€7 an hour", changes that amount. If other buses or trains fit the
+same flight, the trip's screen lists them.
 
 **Saved trips:** the bookmark on a trip's screen saves it to the top of the first screen. When you open the app, it checks
 the saved trips whose prices are more than an hour old, which takes a second or two for each. It then says what a trip cost when you
 saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Guessed train prices stay as they
 are. Only the next trip has a picture, the others are short rows. A trip leaves the list a day after it's over.
+
+**How a price has moved:** once the price of a saved trip has changed, a small line shows it, and the trip's screen says when it was lowest and
+highest. The app keeps the last price of each day on which it checked, so days without a check are missing.
 
 **Moved buses and flights:** if the bus or a flight of a saved trip has a new time, the app says so and shows the trip with that time. It also says
 if you'd probably miss what comes next, because less than an hour is left for a flight or less than 15 minutes for a bus or train. It finds a flight by its number,
