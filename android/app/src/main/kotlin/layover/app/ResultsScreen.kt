@@ -25,14 +25,20 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,20 +47,29 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.time.Instant
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import layover.Options
 import layover.Step
 import layover.Trip
 import layover.rankTight
+import layover.week
 
 @Composable
 fun ResultsScreen(model: LayoverViewModel, search: Search, title: String) {
-    Scaffold(topBar = { BackBar(title, model::back) }) { insets ->
+    val messages = remember { SnackbarHostState() }
+    Scaffold(
+        snackbarHost = { SnackbarHost(messages) },
+        // It's for the whole search, so it isn't there with only one weekend of it on screen.
+        topBar = { BackBar(title, model::back) { if (search is Search.Done && model.period == null) WatchButton(model, messages) } },
+    ) { insets ->
         when (search) {
             is Search.Running -> Middle(insets) {
                 SkyLoading(Modifier.widthIn(max = 420.dp))
@@ -77,6 +92,26 @@ fun ResultsScreen(model: LayoverViewModel, search: Search, title: String) {
             }
             is Search.Done -> Trips(model, search, insets)
         }
+    }
+}
+
+/** Turns the messages about cheaper weekends or weeks on and off. */
+@Composable
+private fun WatchButton(model: LayoverViewModel, notes: SnackbarHostState) {
+    val scope = rememberCoroutineScope()
+    val allowed = messagesAllowed()
+    val watched = model.isWatched && allowed
+    val unit = if (model.periods.size > 1) "a ${model.unit}" else "this ${model.unit}"
+    val change = messageSwitch(allowed, notes) { on ->
+        model.watchSearch(on)
+        notes.currentSnackbarData?.dismiss()
+        if (on) scope.launch { notes.showSnackbar("You get a message when $unit is at least €$WORTH_TELLING cheaper than when you last looked. The phone checks about once a day.", duration = SnackbarDuration.Long) }
+    }
+    IconButton(onClick = { change(!watched) }) {
+        Icon(
+            painterResource(if (watched) R.drawable.ic_bell else R.drawable.ic_bell_border),
+            contentDescription = if (watched) "No more messages when $unit gets cheaper" else "Tell me when $unit gets cheaper",
+        )
     }
 }
 
@@ -103,7 +138,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
     val tight = remember(result, club, hourValue) { rankTight(result.tight, result.trips, hourValue.toDouble(), club) }
     val looking = model.lookingAt.takeIf { period == null }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val unit = if (model.settings.form.weekendOnly) "weekend" else "week"
+    val unit = model.unit
 
     val direction = LocalLayoutDirection.current
     LazyColumn(
@@ -192,13 +227,15 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
         model.periods.map { period -> period to trips.filter { it.depart.toLocalDate() in period }.minByOrNull { it.price(club) } }
     }
     val best = lowest.mapNotNull { it.second }.minOfOrNull { it.price(club) }?.let(::euros)
+    val seen = model.seen
+    val before = lowest.map { (period, trip) -> seen?.lows?.get(period.start.week)?.was(trip?.price(club), Instant.now()) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GroupHeader("Lowest price of each $unit", if (model.periods.size <= MOST_LOOKS) "Tap one to see only its trips" else "Tap one for a closer search that can find better trips")
         // Up to four fill the row, so that all of them are in sight.
         val shown = lowest.size.coerceIn(2, 4)
         val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() - SIDE * 2 - GAP * (shown - 1) } / shown
         LazyRow(Modifier.toTheEdges(), contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            items(lowest) { (period, trip) ->
+            itemsIndexed(lowest) { i, (period, trip) ->
                 val isBest = trip != null && euros(trip.price(club)) == best
                 Card(
                     onClick = { model.open(period) },
@@ -208,6 +245,8 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
                     Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp).align(Alignment.CenterHorizontally), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(period.text(), style = MaterialTheme.typography.labelSmall, softWrap = false)
                         Text(trip?.priceText(club) ?: if (model.closer[period]?.finished == true) "none" else "none yet", style = MaterialTheme.typography.titleLarge, softWrap = false)
+                        // All of them stay as high as each other.
+                        if (before.any { it != null }) Text(before[i].orEmpty(), style = MaterialTheme.typography.labelSmall, softWrap = false)
                     }
                 }
             }

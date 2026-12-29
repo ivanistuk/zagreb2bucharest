@@ -3,6 +3,7 @@ package layover.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -61,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -152,7 +154,7 @@ private fun SearchForm(model: LayoverViewModel, onPick: (Picking) -> Unit) {
     }
 
     Panel {
-        Field("Dates", "${form.startDate.short()} – ${form.endDate.short()}", "Leave and arrive within these days") { onPick(Picking.DATES) }
+        Field("Dates", "${form.startDate.short()} – ${form.endDate.short()}", "Leave and arrive within these days", Modifier.clickable(role = Role.Button) { onPick(Picking.DATES) })
         HorizontalDivider(Modifier.padding(start = 16.dp))
         SwitchRow("Weekends only", "Friday from 16:00 to Sunday", form.weekendOnly) { model.edit { copy(weekendOnly = it) } }
     }
@@ -208,12 +210,18 @@ private fun SearchForm(model: LayoverViewModel, onPick: (Picking) -> Unit) {
         }
     }
 
-    if (model.settings.recent.isNotEmpty()) {
+    // Those with messages come first and stay, so that you can turn them off.
+    val watched = if (messagesAllowed()) model.watchedSearches.map { it.fromToday() } else emptyList()
+    val searches = watched + model.settings.recent.filter { it.fromToday() !in watched }
+    if (searches.isNotEmpty()) {
         Text("Recent searches", style = MaterialTheme.typography.titleMedium)
         Panel {
-            model.settings.recent.forEachIndexed { i, search ->
+            searches.forEachIndexed { i, search ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
-                Field(null, search.route, search.describe()) { model.start(search) }
+                Row(Modifier.clickable(role = Role.Button) { model.start(search) }) {
+                    Field(null, search.route, search.describe(), Modifier.weight(1f))
+                    if (i < watched.size) Box(Modifier.padding(top = 12.dp, end = 16.dp)) { Bell(MaterialTheme.colorScheme.onSurfaceVariant, "You get a message when it gets cheaper") }
+                }
             }
         }
     }
@@ -241,15 +249,19 @@ private fun SavedTrips(model: LayoverViewModel) {
     val allowed = messagesAllowed()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var all by rememberSaveable { mutableStateOf(false) }
+    val now = Instant.now()
+    // Only the next one has a picture, or the search would be far down.
+    val next = trips.find { it.trip.arrive.toInstant() > now }
+    val routes = trips.map { it.route }.distinct().size
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Panel {
             trips.take(if (all) trips.size else FEW_SAVED).forEachIndexed { i, saved ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp))
-                SavedRow(saved, club, saved.watched && allowed) { model.open(saved) }
+                SavedRow(saved, club, saved.watched && allowed, now, picture = saved === next, route = routes > 1) { model.open(saved) }
             }
             if (trips.size > FEW_SAVED) TextButton(onClick = { all = !all }, Modifier.padding(horizontal = 4.dp)) { Text(if (all) "Show fewer" else "Show ${trips.size - FEW_SAVED} more") }
         }
-        val checked = trips.filter { !it.hasLeft(Instant.now()) }.mapNotNull { it.checked }
+        val checked = trips.filter { !it.hasLeft(now) }.mapNotNull { it.checked }
         if (checked.isEmpty() && !model.checking) return@Column
         val times = if (checked.isEmpty()) "" else (checked.min()..checked.max()).text()
         // As high as with the button, so that nothing moves when that comes back.
@@ -267,22 +279,41 @@ private fun SavedTrips(model: LayoverViewModel) {
 /** How many saved trips fit above the search without getting in its way. */
 private const val FEW_SAVED = 3
 
+/** A trip with its [picture], or else a short row. That only names the [route] if it isn't the same for all. */
 @Composable
-private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, onClick: () -> Unit) {
+private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Instant, picture: Boolean, route: Boolean, onClick: () -> Unit) {
     val trip = saved.trip
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val news = trip.leftText(now) ?: saved.news(club)
+    if (!picture) return Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("${trip.days()}, ${trip.depart.time()}$NBSP–$NBSP${trip.arrive.time()}", style = MaterialTheme.typography.titleMedium)
+            if (route) Text(saved.route, style = MaterialTheme.typography.bodyMedium)
+            Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
+            news?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+        }
+        if (watched) Bell(muted)
+        if (saved.missing == null) Text(trip.priceText(club), style = MaterialTheme.typography.titleLarge)
+    }
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
         TripHead(trip) { if (saved.missing == null) Text(trip.priceText(club), style = MaterialTheme.typography.headlineLarge) }
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(saved.route, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                if (watched) Icon(painterResource(R.drawable.ic_bell), contentDescription = "You get a message when the price changes", Modifier.size(18.dp), tint = muted)
+                if (watched) Bell(muted)
             }
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
-            saved.news(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            news?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
         }
     }
 }
+
+@Composable
+private fun Bell(color: Color, description: String = "You get a message when the price changes") =
+    Icon(painterResource(R.drawable.ic_bell), description, Modifier.padding(top = 3.dp).size(18.dp), tint = color)
 
 private fun nightsLabel(low: Int, high: Int) = when {
     high == 0 -> "None"
@@ -329,8 +360,8 @@ private fun PlaceRow(label: String, place: Place?, start: Boolean, onClick: () -
 }
 
 @Composable
-private fun Field(label: String?, value: String, detail: String?, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+private fun Field(label: String?, value: String, detail: String?, modifier: Modifier) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (label != null) Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleMedium)
         if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

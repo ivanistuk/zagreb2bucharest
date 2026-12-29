@@ -169,7 +169,8 @@ class PlannerTest {
             FakeFares(listOf(flight(FRIDAY, "18:00", "19:30"))),
         ).search(query())
         assertEquals(1, result.trips.size)
-        assertEquals(listOf("Some flights are missing: Kiwi is busy."), result.notes)
+        assertEquals(listOf("Some flights are missing: Kiwi is busy.") to true, result.notes to result.incomplete)
+        assertFalse(search(emptyList(), listOf(flight(FRIDAY, "18:00", "19:30"))).incomplete)
     }
 
     @Test

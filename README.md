@@ -7,7 +7,7 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, nights between flights, tight trips, saved trips, closer searches of each weekend, real fares to and from airports and
+separate flight tickets, nights between flights, tight trips, saved trips, price messages, closer searches of each weekend, real fares to and from airports and
 Ryanair's own price for every one of its flights are only in the app.
 Neither needs a server, an account or a key.
 
@@ -81,7 +81,7 @@ is worth to you. Each one says where the time is short. For a quick change, take
 boarding pass ready.
 
 **Each weekend:** above the trips, the app shows the lowest price of each weekend, or of each week if the search isn't
-only about weekends. Tap one to see only its trips.
+only about weekends. Tap one to see only its trips. If a price has changed since you last did the same search, the old one stands below it for a day.
 
 **Closer searches:** once the first results are there, the app searches each weekend or week alone, one after the other.
 That sometimes finds better trips, because Kiwi only lists so many flights per search. It takes about half a minute for each,
@@ -96,11 +96,19 @@ same flight, the trip says how many, and its screen lists them.
 **Saved trips:** the bookmark on a trip's screen saves it to the top of the first screen. When you open the app, it checks
 the saved trips whose prices are more than an hour old, which takes a second or two for each. It then says what a trip cost when you
 saved it, or which ride or flight isn't for sale any more. "Check now" checks all of them. Guessed train prices stay as they
-are. A trip leaves the list a day after it's over.
+are. Only the next trip has a picture, the others are short rows. A trip leaves the list a day after it's over.
 
-**Price messages:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
+**Price messages for a trip:** "Tell me when the price changes" on a saved trip's screen turns on notifications for that trip. The phone
 then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than
-when you last saw it, or if something isn't for sale any more. From 22:00 to 8:00, messages make no sound. Android decides when
+when you last saw it, or if something isn't for sale any more.
+
+**Price messages for a search:** the bell at the top of the results does the same for a whole search. The phone repeats it about once a
+day and tells you which weekends or weeks are at least €5 cheaper than when you last looked, whatever trip that is. With more than eight,
+it only searches the eight with the lowest prices closely. Tap the message to open the search. A search with a bell comes first under
+"Recent searches" and stays there until you turn the bell off or its last day is over. Each time takes about as long as doing the search yourself and
+asks the sites as much, so keep it to one or two. It doesn't run while the app is on screen.
+
+**When messages come:** from 22:00 to 8:00, they make no sound. Android decides when
 the check runs. It can be late or left out, especially with a low battery or on phones that limit apps in the background, so
 don't rely on it for a price you'd hate to miss. If you force-stop the app, the checks go on once you open it again.
 

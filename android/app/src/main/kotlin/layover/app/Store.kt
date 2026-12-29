@@ -40,11 +40,11 @@ data class Form(
     val startDate: LocalDate get() = LocalDate.parse(start)
     val endDate: LocalDate get() = LocalDate.parse(end)
 
-    /** Old searches keep their length but never start in the past. */
-    fun fromToday(today: LocalDate = LocalDate.now()): Form {
-        if (startDate >= today) return this
-        val length = endDate.toEpochDay() - startDate.toEpochDay()
-        return copy(start = today.toString(), end = maxOf(endDate, today.plusDays(length)).toString())
+    /** A search never starts in the past. Once all of its days are over, it moves on and keeps its length. */
+    fun fromToday(today: LocalDate = LocalDate.now()): Form = when {
+        startDate >= today -> this
+        endDate >= today -> copy(start = today.toString())
+        else -> copy(start = today.toString(), end = today.plusDays(endDate.toEpochDay() - startDate.toEpochDay()).toString())
     }
 
     /** Prices from before [pricesSince] are checked again. */
@@ -67,7 +67,7 @@ data class Settings(
     val form: Form = Form(),
     val recent: List<Form> = emptyList(),
 ) {
-    fun remember(search: Form) = copy(form = search, recent = (listOf(search) + recent.filter { it != search }).take(6))
+    fun remember(search: Form) = copy(form = search, recent = (listOf(search) + recent.filter { it.fromToday() != search }).take(6))
 }
 
 class Store(context: Context) {
@@ -94,8 +94,17 @@ class Store(context: Context) {
 
     fun saveTrips(trips: List<SavedTrip>) = prefs.edit { putString(TRIPS, json.encodeToString(trips)) }
 
+    fun loadSearches(): List<SeenSearch> = try {
+        prefs.getString(SEARCHES, null)?.let { json.decodeFromString<List<SeenSearch>>(it) }.orEmpty()
+    } catch (_: SerializationException) {
+        emptyList()
+    }
+
+    fun saveSearches(searches: List<SeenSearch>) = prefs.edit { putString(SEARCHES, json.encodeToString(searches)) }
+
     private companion object {
         const val KEY = "settings"
         const val TRIPS = "trips"
+        const val SEARCHES = "searches"
     }
 }

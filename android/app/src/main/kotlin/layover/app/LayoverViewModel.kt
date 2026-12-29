@@ -19,6 +19,7 @@ import layover.Result
 import layover.SourceException
 import layover.Step
 import layover.Trip
+import layover.week
 
 /** A trip on its own screen, and when its prices were [checked]. [from] is set if it was opened from the saved ones. */
 data class OpenTrip(val trip: Trip, val checked: ClosedRange<Instant>?, val from: SavedTrip? = null)
@@ -29,6 +30,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     private val cache = shared.cache
     private val planner = shared.planner
     private val trips = shared.trips
+    private val searches = shared.searches
     private val messages = Messages(app)
     private var job: Job? = null
     private var query: Query? = null
@@ -52,6 +54,9 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
 
     /** The weekends or weeks of the search. */
     val periods: List<Period> get() = query?.periods.orEmpty()
+
+    /** What the [periods] are called. */
+    val unit: String get() = if (settings.form.weekendOnly) "weekend" else "week"
 
     /** The one of the [periods] on screen, or null for all of them. */
     var period by mutableStateOf<Period?>(null)
@@ -95,6 +100,16 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         } else saved.get<String>(SAVED_TRIP)?.let { trips[it] }?.let(::open)
     }
 
+    /** The searches that the phone does again by itself. */
+    val watchedSearches: List<Form> get() = searches.all.filter { it.watched }.map { it.form }
+
+    /** The search on screen as you last saw it, if its prices can be compared. */
+    val seen: SeenSearch? get() = searches[settings.form]?.takeIf { it.fits(settings) }
+    val isWatched: Boolean get() = searches[settings.form]?.watched ?: false
+
+    /** Whether to send a message when a weekend or week of the search on screen gets cheaper. */
+    fun watchSearch(on: Boolean) = searches.watch(settings, on)
+
     fun change(update: Settings.() -> Settings) {
         settings = settings.update()
         store.save(settings)
@@ -108,6 +123,8 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         val current = form.fromToday()
         val query = current.toQuery(settings) ?: return
         change { remember(current) }
+        searches.tidy(settings.recent)
+        messages.clear(current)
         close()
         closePeriod()
         closer = emptyMap()
@@ -160,6 +177,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
                 looks = result.worthALook(query.periods, settings.wizzClub, tripDay)
                 if (looking?.isActive != true) lookAround(period)
                 val done = Search.Done(result)
+                query.periods.singleOrNull()?.let { searches.saw(settings, it, result, last = true) }
                 update(done.with(closer, period).result)
                 done
             } catch (e: SourceException) {
@@ -249,8 +267,11 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         }
         closer += period to done
         lookingAt = null
-        if (!done.failed) update((search as? Search.Done)?.let { it.result.only(period) + done.result } ?: done.result)
-        return !done.failed
+        if (done.failed) return false
+        val shown = (search as? Search.Done)?.let { it.result.only(period) + done.result } ?: done.result
+        searches.saw(settings, period, shown.copy(incomplete = done.result.incomplete), last = looks.all(::isSearched))
+        update(shown)
+        return true
     }
 
     private fun Result.noting(problem: String) = copy(notes = (notes + problem).distinct())
@@ -298,6 +319,12 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         askAgain(Instant.now() - SavedTrips.RECENT)
     }
 
+    /** Opens a search from a message about it, at the weekend or week with this Monday if there's one. */
+    fun openSearch(form: Form, week: LocalDate?) {
+        start(form)
+        if (periods.size > 1) periods.find { it.start.week == week }?.let(::open)
+    }
+
     private fun SavedTrip.opened() = OpenTrip(trip, checked?.let { it..it }, this)
 
     private fun close() {
@@ -330,7 +357,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     fun checkSaved(all: Boolean = false) {
         val now = Instant.now()
         trips.show(now)
-        messages.clear()
+        messages.clearTrips()
         askAgain(if (all) now else now - SavedTrips.RECENT)
     }
 

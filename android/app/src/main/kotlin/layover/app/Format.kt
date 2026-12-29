@@ -390,7 +390,19 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
 }
 
-fun Trip.people(): String = if (adults == 1) "1 adult" else "$adults adults"
+/** What a message about a search is about: "Zagreb → Bucharest, 2 adults" */
+fun Form.about(): String = "$route, ${people(adults)}"
+
+private fun people(adults: Int): String = if (adults == 1) "1 adult" else "$adults adults"
+
+fun Trip.people(): String = people(adults)
+
+/** Says that a trip has begun or is over, or null as long as you can book it. */
+fun Trip.leftText(now: Instant): String? = when {
+    arrive.toInstant() <= now -> "This trip is over"
+    depart.toInstant() <= now -> "On the way now"
+    else -> null
+}
 
 /** "11 h 56 min door to door" */
 fun Trip.timeText(): String = travelTime.short() + if (nights > 0) " travelling" else " door to door"

@@ -28,6 +28,7 @@ import layover.Step
 import layover.TAXI
 import layover.Tariff
 import layover.Trip
+import layover.week
 
 private fun at(day: Int, hour: Int, minute: Int = 0): ZonedDateTime = ZonedDateTime.of(2027, 2, day, hour, minute, 0, 0, ZoneId.of("Europe/Zagreb"))
 private fun hop(carrier: String, from: String, to: String, start: ZonedDateTime, end: ZonedDateTime) = Segment(carrier, "", from, to, from, to, start, end)
@@ -517,6 +518,7 @@ class SavedTripTest {
     fun `a saved trip goes a day after it's over`() {
         assertEquals(listOf(false, true), listOf(at(2, 7, 29), at(2, 7, 30)).map { saved.hasLeft(it.toInstant()) })
         assertEquals(listOf(false, true), listOf(at(3, 19, 59), at(3, 20, 1)).map { saved.isOver(it.toInstant()) })
+        assertEquals(listOf(null, "On the way now", "On the way now", "This trip is over"), listOf(at(2, 7, 29), at(2, 7, 30), at(2, 19, 59), at(2, 20)).map { trip.leftText(it.toInstant()) })
     }
 
     @Test
@@ -642,16 +644,193 @@ class WatchTest {
     }
 }
 
+/** Messages about searches. This one has the weekends of 5 and 12 February, where a trip costs what [prices] say. */
+class SearchWatchTest {
+    private val zagreb = Place("z", "Zagreb", "HR", 45.8, 16.0)
+    private val form = Form(from = zagreb, to = Place("b", "Bucharest", "RO", 44.4, 26.1), start = "2027-02-05", end = "2027-02-14", weekendOnly = true, adults = 2)
+    private val settings = Settings(form = form)
+    private val first = form.toQuery(settings)!!.periods.first()
+    private val second = form.toQuery(settings)!!.periods.last()
+    private val start = Instant.parse("2027-01-10T12:00:00Z")
+    private var today = LocalDate.of(2027, 1, 10)
+    private var prices = mapOf<Period, Double?>()
+    private var incomplete = false
+    private val asked = mutableListOf<Period>()
+    private val news = mutableListOf<String>()
+    private var kept = emptyList<SeenSearch>()
+    private var onAsk: () -> Unit = {}
+
+    private fun trip(period: Period, fare: Double) = at(period.start.dayOfMonth + 1, 8).let { Trip(listOf(Leg(Mode.BUS, "Zagreb", "Bucharest", it, it.plusHours(9), fare)), 2) }
+    private fun result(vararg some: Period) = Result(some.mapNotNull { p -> prices[p]?.let { trip(p, it) } }, emptyList(), incomplete = incomplete)
+    private fun searches(vararg saved: SeenSearch) = SeenSearches(saved.toList(), { kept = it }, { today }) { q ->
+        asked += q.start..q.end
+        onAsk()
+        result(*listOf(first, second).filter { it.start in q.start..q.end }.toTypedArray())
+    }
+
+    /** What the messages say on that day. */
+    private fun SeenSearches.on(day: Long, one: Double?, other: Double?, settings: Settings = this@SearchWatchTest.settings): List<String> {
+        prices = mapOf(first to one, second to other)
+        news.clear()
+        runBlocking { check(settings, start + Duration.ofDays(day)) { _, all -> news += all.map { it.text.plain() } } }
+        return news.toList()
+    }
+    private fun SeenSearches.see(one: Double?, other: Double?, now: Instant = start) {
+        prices = mapOf(first to one, second to other)
+        saw(settings, first, result(first), last = false, now)
+        saw(settings, second, result(second), last = true, now)
+    }
+
+    @Test
+    fun `a message says when a weekend is cheaper than when you last looked`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        searches.watch(settings, true)
+        assertEquals(emptyList(), searches.on(1, 123.0, 110.0))
+        // Compared with what you saw, not with the day before.
+        assertEquals(emptyList(), searches.on(2, 127.0, 92.0))
+        assertEquals(listOf("12–14 Feb: €91, was €96", "5–7 Feb: €119, was €127"), searches.on(3, 119.0, 91.0))
+        // After a message, that's the price you know.
+        assertEquals(emptyList(), searches.on(4, 119.0, 88.0))
+        assertEquals(listOf("12–14 Feb: €85, was €91", "5–7 Feb: €119, was €127"), searches.on(5, 119.0, 85.0))
+        // Looking at a higher one counts as well.
+        searches.see(140.0, 85.0, start + Duration.ofDays(6))
+        assertEquals(listOf("5–7 Feb: €130, was €140"), searches.on(7, 130.0, 85.0))
+    }
+
+    @Test
+    fun `a newer message repeats what still holds, until you look`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        searches.watch(settings, true)
+        assertEquals(listOf("5–7 Feb: €119, was €127"), searches.on(1, 119.0, 96.0))
+        assertEquals(listOf("12–14 Feb: €90, was €96"), searches.on(2, 125.0, 90.0))
+        assertEquals(listOf("12–14 Feb: €90, was €96", "5–7 Feb: €110, was €119"), searches.on(3, 110.0, 90.0))
+        searches.see(110.0, 90.0, start + Duration.ofDays(3))
+        assertEquals(listOf("5–7 Feb: €100, was €110"), searches.on(4, 100.0, 90.0))
+    }
+
+    @Test
+    fun `a weekend without any trip can get one`() {
+        val searches = searches()
+        searches.see(null, 96.0)
+        searches.watch(settings, true)
+        assertEquals(listOf("5–7 Feb: €150, there was no trip before"), searches.on(1, 150.0, null))
+        assertEquals(listOf(150.0, 96.0), kept.single().lows.values.map { it.price })
+    }
+
+    @Test
+    fun `only watched searches are done again, once a day and until they're over`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        assertEquals(emptyList(), searches.on(2, 50.0, 50.0))
+        searches.watch(settings, true)
+        // Looking at it yourself saves the phone the search.
+        searches.see(127.0, 96.0, start + Duration.ofDays(2).minusHours(17))
+        searches.on(2, 50.0, 50.0)
+        assertEquals(emptyList(), asked)
+        searches.on(3, 127.0, 96.0)
+        assertEquals(listOf(first.start..second.endInclusive, first, second), asked)
+        today = LocalDate.of(2027, 2, 15)
+        searches.on(36, 50.0, 50.0)
+        assertEquals(3, asked.size)
+        searches.tidy(listOf(form))
+        assertEquals(emptyList(), kept)
+    }
+
+    @Test
+    fun `a search stays the same one when its first days are over`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        searches.watch(settings, true)
+        today = LocalDate.of(2027, 2, 8)
+        assertEquals(listOf("12–14 Feb: €80, was €96"), searches.on(29, 50.0, 80.0))
+        assertEquals(true, searches[form.copy(start = "2027-02-08")]?.watched)
+        assertNull(searches[form.copy(start = "2027-02-09")])
+    }
+
+    @Test
+    fun `without an answer from every site, only a lower price counts`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        incomplete = true
+        searches.see(130.0, 90.0)
+        assertEquals(listOf(127.0, 90.0), kept.single().lows.values.map { it.price })
+        searches.see(null, 90.0)
+        assertEquals(127.0, kept.single().lows.values.first().price)
+        searches.watch(settings, true)
+        assertEquals(listOf("5–7 Feb: €100, was €127"), searches.on(1, 100.0, null))
+    }
+
+    @Test
+    fun `prices with and without the club discount aren't compared`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        searches.watch(settings, true)
+        val club = settings.copy(wizzClub = true)
+        assertEquals(emptyList(), searches.on(1, 60.0, 60.0, club))
+        assertEquals(listOf("5–7 Feb: €50, was €60"), searches.on(2, 50.0, 60.0, club))
+        assertEquals(true to true, kept.single().let { it.watched to it.club })
+    }
+
+    @Test
+    fun `a search that's turned off or fails in between stops there`() {
+        val searches = searches()
+        searches.see(127.0, 96.0)
+        searches.watch(settings, true)
+        onAsk = { if (asked.size == 2) searches.watch(settings, false) }
+        assertEquals(emptyList(), searches.on(1, 50.0, 50.0))
+        searches.watch(settings, true)
+        asked.clear()
+        onAsk = { if (asked.size == 3) throw SourceException("busy") }
+        assertEquals(listOf("5–7 Feb: €50, was €127"), searches.on(1, 50.0, 50.0))
+        // It has its turn again the next time, not only a day later.
+        onAsk = {}
+        assertEquals(listOf("5–7 Feb: €50, was €127", "12–14 Feb: €50, was €96"), searches.on(1, 50.0, 50.0))
+        assertEquals(emptyList(), searches.on(1, 20.0, 20.0))
+    }
+
+    @Test
+    fun `the price from before is shown for a day`() {
+        val searches = searches()
+        fun was(shown: Double, hours: Long) = searches[form]!!.lows.getValue(first.start.week).was(shown, start + Duration.ofHours(hours))
+        searches.see(96.0, 96.0)
+        assertNull(was(96.0, 0))
+        searches.see(90.0, 96.0)
+        assertEquals(listOf("was €96", "was €96", null), listOf(0L, 23L, 24L).map { was(90.2, it) })
+        // The same search a little later doesn't make it go away.
+        searches.see(90.3, 96.0, start.plusSeconds(3600))
+        assertEquals("was €96", was(90.3, 2))
+        // While the search goes on, another price may be on screen.
+        assertNull(was(96.0, 2))
+    }
+
+    @Test
+    fun `searches that are neither recent nor watched are forgotten, and the others survive saving`() {
+        val searches = searches()
+        searches.see(127.0, null)
+        assertEquals(kept, Json.decodeFromString<List<SeenSearch>>(Json.encodeToString(kept)))
+        searches.tidy(listOf(form))
+        assertEquals(1, kept.size)
+        searches.watch(settings, true)
+        searches.tidy(emptyList())
+        assertEquals("Zagreb → Bucharest, 2 adults", kept.single().form.about())
+        searches.watch(settings, false)
+        searches.tidy(emptyList())
+        assertEquals(emptyList(), kept)
+    }
+}
+
 class FormTest {
     private val today = LocalDate.of(2027, 3, 10)
     private val zagreb = Place("z", "Zagreb", "HR", 45.8, 16.0)
 
     @Test
-    fun `an old search moves to today and keeps its length`() {
+    fun `an old search starts today, and moves on with its length once it is over`() {
         val old = Form(start = "2027-02-01", end = "2027-02-15").fromToday(today)
         assertEquals("2027-03-10" to "2027-03-24", old.start to old.end)
         val running = Form(start = "2027-03-01", end = "2027-03-31").fromToday(today)
-        assertEquals("2027-03-10" to "2027-04-09", running.start to running.end)
+        assertEquals("2027-03-10" to "2027-03-31", running.start to running.end)
         val ahead = Form(start = "2027-04-01", end = "2027-04-05")
         assertEquals(ahead, ahead.fromToday(today))
     }
@@ -671,6 +850,10 @@ class FormTest {
         val searches = (1..8).map { Form(adults = it, start = "2027-04-01", end = "2027-04-05") }
         val settings = searches.fold(Settings()) { s, f -> s.remember(f) }.remember(searches[4])
         assertEquals(listOf(5, 8, 7, 6, 4, 3), settings.recent.map { it.adults })
+        // It's still the same one when some of its days are over.
+        val now = LocalDate.now()
+        val old = Form(start = "${now.minusDays(3)}", end = "${now.plusDays(9)}")
+        assertEquals(listOf(old.copy(start = "$now")), Settings(recent = listOf(old)).remember(old.fromToday()).recent)
     }
 
     @Test

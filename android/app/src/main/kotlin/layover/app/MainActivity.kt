@@ -23,6 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
 
 class MainActivity : ComponentActivity() {
     private val model: LayoverViewModel by viewModels()
@@ -44,9 +46,22 @@ class MainActivity : ComponentActivity() {
         openFrom(intent)
     }
 
-    /** Opens the trip of a message that was tapped. */
+    override fun onStart() {
+        super.onStart()
+        Shared.of(this).onScreen = true
+    }
+
+    override fun onStop() {
+        Shared.of(this).onScreen = false
+        super.onStop()
+    }
+
+    /** Opens the trip or the search of a message that was tapped. */
     private fun openFrom(intent: Intent) {
         intent.getStringExtra(Messages.TRIP)?.let(model::openSaved)
+        val search = intent.getStringExtra(Messages.SEARCH) ?: return
+        // One from before an update of the app may not be readable any more.
+        runCatching { Json.decodeFromString<Form>(search) to intent.getStringExtra(Messages.WEEK)?.let(LocalDate::parse) }.onSuccess { model.openSearch(it.first, it.second) }
     }
 }
 

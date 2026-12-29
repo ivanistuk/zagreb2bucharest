@@ -19,9 +19,11 @@ enum class Step { CITIES, FLIGHTS, BUSES, LONGER, TRAINS }
 
 /**
  * [checked] is when the sites gave the prices, from the oldest to the newest. The [tight] trips would be clearly
- * better than [trips], but leave less time than asked for.
+ * better than [trips], but leave less time than asked for. If it's [incomplete], not every site answered, so there may be better ones.
  */
-data class Result(val trips: List<Trip>, val notes: List<String>, val checked: ClosedRange<Instant>? = null, val tight: List<Trip> = emptyList()) {
+data class Result(
+    val trips: List<Trip>, val notes: List<String>, val checked: ClosedRange<Instant>? = null, val tight: List<Trip> = emptyList(), val incomplete: Boolean = false,
+) {
     /** Only the trips that leave in this [period]. */
     fun only(period: ClosedRange<LocalDate>) = keep { it.depart.toLocalDate() in period }
 
@@ -37,6 +39,7 @@ data class Result(val trips: List<Trip>, val notes: List<String>, val checked: C
         return Result(
             (trips + other.trips).cheapest(), (notes + other.notes).distinct(),
             if (times.isEmpty()) null else times.minOf { it.start }..times.maxOf { it.endInclusive }, (tight + other.tight).cheapest(),
+            incomplete || other.incomplete,
         )
     }
 }
@@ -80,7 +83,7 @@ class Planner(
         val notes = Notes()
         fun goOn(next: Step, found: List<Trip>) {
             onStep(next)
-            if (found.isNotEmpty()) onPartial(Result(found, notes.list(), prices.times), next)
+            if (found.isNotEmpty()) onPartial(Result(found, notes.list(), prices.times, incomplete = true), next)
         }
         onStep(Step.CITIES)
         val home = localAirports(q.origin)
@@ -166,7 +169,7 @@ class Planner(
             notes += if (none) "The prices couldn't be checked again, so they're the ones from before. Check your internet connection."
             else "Some prices couldn't be checked again, so they're the ones from before."
         }
-        Result(all, notes.list(), prices.times, tight.filter { it.squeezes.isNotEmpty() })
+        Result(all, notes.list(), prices.times, tight.filter { it.squeezes.isNotEmpty() }, notes.failed || prices.incomplete)
     }
 
     /** Those of the [trips] that are worth taking less time for. */
@@ -517,6 +520,11 @@ class Planner(
         var offline = false
             private set
 
+        /** Whether a site didn't answer. */
+        @Volatile
+        var failed = false
+            private set
+
         operator fun plusAssign(text: String) {
             texts += text
         }
@@ -527,6 +535,7 @@ class Planner(
         suspend fun <T> orEmpty(problem: String, ask: suspend () -> List<T>): List<T> = try {
             ask()
         } catch (e: SourceException) {
+            failed = true
             if (e is OfflineException) offline = true
             this += "$problem: ${e.message}."
             emptyList()
