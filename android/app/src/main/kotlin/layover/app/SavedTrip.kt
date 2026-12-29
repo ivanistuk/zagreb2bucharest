@@ -2,8 +2,10 @@
 
 package layover.app
 
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.abs
@@ -17,6 +19,7 @@ import layover.Trip
 import layover.missed
 import layover.numbered
 import layover.scarcest
+import layover.week
 
 /**
  * A trip to come back to. [first] is how it was when it was saved, and [trip] is the same at the prices and times of when it was last
@@ -37,6 +40,8 @@ data class SavedTrip(
     val known: Trip? = null,
     /** What it cost at the checks, of which only some are kept for each day. Empty until the first one, and for trips saved before 1.26. */
     val prices: List<Price> = emptyList(),
+    /** The search that found it. Not known for trips saved before 1.34. */
+    val search: Form? = null,
 ) {
     val key: String get() = first.savedKey(cabinBag)
 
@@ -53,6 +58,21 @@ data class SavedTrip(
         first = first.numbered(again.trip), trip = again.trip, checked = again.checked ?: now, missing = again.missing,
         prices = if (again.missing != null) prices else history().adding(again.trip.at(again.checked ?: now), zone),
     )
+
+    /**
+     * A search for what else there is around the day of this trip: the one that found it or a [recent] one on the same route,
+     * or null if there's none. If that isn't about this day, it's for its weekend or week alone.
+     */
+    fun searchAround(recent: List<Form>, today: LocalDate = LocalDate.now()): Form? {
+        val day = trip.depart.toLocalDate()
+        fun Form.covers() = day in startDate..endDate && (!weekendOnly || day.dayOfWeek >= DayOfWeek.FRIDAY)
+        val same = listOfNotNull(search) + recent.filter { it.route == route }
+        val form = (same.find { it.covers() } ?: same.firstOrNull() ?: return null).copy(adults = trip.adults, cabinBag = cabinBag)
+        if (form.covers()) return form.fromToday(today)
+        val weekend = form.weekendOnly && day.dayOfWeek >= DayOfWeek.FRIDAY
+        val end = maxOf(day.week.plusDays(6), trip.arrive.toLocalDate())
+        return form.copy(start = day.week.plusDays(if (weekend) 4 else 0).toString(), end = end.toString(), weekendOnly = weekend).fromToday(today)
+    }
 
     /** How the price has moved since it was saved, the oldest first. */
     fun history(): List<Price> = prices.ifEmpty { listOfNotNull(first.at(savedAt), checked?.takeIf { it > savedAt && missing == null }?.let(trip::at)) }

@@ -660,6 +660,27 @@ class SavedTripTest {
     }
 
     @Test
+    fun `a saved trip leads to the others in its weekend or week`() {
+        fun form(start: Int, end: Int, to: String = "Bucharest", weekendOnly: Boolean = false) = // in days of February
+            Form(Place("z", "Zagreb", "HR", 45.8, 16.0), Place(to, to, "", 0.0, 0.0), "${LocalDate.of(2027, 1, 31).plusDays(start.toLong())}", "${LocalDate.of(2027, 1, 31).plusDays(end.toLong())}", weekendOnly)
+        fun SavedTrip.around(recent: List<Form>, today: Int = -10) = searchAround(recent, LocalDate.of(2027, 1, 31).plusDays(today.toLong()))
+        fun Form?.dates() = this?.let { "$start $end $weekendOnly" }
+        val found = form(1, 28)
+        assertEquals(found.copy(adults = 2), saved.copy(search = found).around(listOf(form(1, 7))))
+        assertEquals(found.copy(adults = 2, cabinBag = true), saved.copy(search = found, cabinBag = true).around(emptyList()))
+        // Without it, a recent one on the same route that's about this day.
+        val others = listOf(form(1, 28, to = "Lisbon"), form(10, 28), form(1, 28, weekendOnly = true))
+        assertEquals(found.copy(adults = 2), saved.around(others + found))
+        assertNull(saved.around(others.take(1)))
+        // Or else the week alone, as this is a Tuesday.
+        for (recent in listOf(others, others.drop(2))) assertEquals("2027-02-01 2027-02-07 false", saved.around(recent).dates())
+        assertEquals("2027-02-02 2027-02-07 false", saved.around(others, today = 2).dates()) // the days before are over
+        val saturday = saved.copy(trip = trip.copy(legs = trip.legs.map { it.copy(depart = it.depart.plusDays(4), arrive = it.arrive.plusDays(4)) }))
+        assertEquals("2027-02-01 2027-02-28 true", saturday.around(others).dates())
+        assertEquals("2027-02-05 2027-02-07 true", saturday.around(listOf(form(12, 28, weekendOnly = true))).dates())
+    }
+
+    @Test
     fun `a saved trip goes a day after it's over`() {
         assertEquals(listOf(false, true), listOf(at(2, 7, 29), at(2, 7, 30)).map { saved.hasLeft(it.toInstant()) })
         assertEquals(listOf(false, true), listOf(at(3, 19, 59), at(3, 20, 1)).map { saved.isOver(it.toInstant()) })

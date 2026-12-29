@@ -321,7 +321,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         askAgain(Instant.now() - SavedTrips.RECENT)
     }
 
-    /** Opens a search from a message about it, at the weekend or week with this Monday if there's one. */
+    /** Opens a search from a message about it or from a saved trip, at the weekend or week with this Monday if there's one. */
     fun openSearch(form: Form, week: LocalDate?) {
         start(form)
         if (periods.size > 1) periods.find { it.start.week == week }?.let(::open)
@@ -362,7 +362,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         opened = open // with its newest price, which goes from the list with it
         // One that was only just removed comes back with the price it was first saved with.
         if (same != null) trips.remove(same.key)
-        else trips.add(open.from ?: SavedTrip(settings.form.route, counted(open.trip), settings.form.cabinBag, Instant.now(), open.checked?.start))
+        else trips.add(open.from ?: SavedTrip(settings.form.route, counted(open.trip), settings.form.cabinBag, Instant.now(), open.checked?.start, search = settings.form))
     }
 
     /** Whether to send a message when the price of the open trip, which is a saved one, changes. */

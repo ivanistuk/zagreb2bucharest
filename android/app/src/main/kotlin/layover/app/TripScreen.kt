@@ -62,6 +62,7 @@ import layover.Options
 import layover.Segment
 import layover.Trip
 import layover.WizzClub
+import layover.week
 
 @Composable
 fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
@@ -108,6 +109,9 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                     )
                     news.forEach { Text(it.text, style = MaterialTheme.typography.bodyMedium, color = it.color) }
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
+                    open.from?.takeIf { !it.hasLeft(now) }?.let { from ->
+                        from.searchAround(model.settings.recent)?.let { form -> OtherTrips(form) { model.openSearch(form, trip.depart.toLocalDate().week) } }
+                    }
                 }
             }
             Journey(trip, chapters, horizon, sides, club, now)
@@ -142,6 +146,14 @@ private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
         // With a long name, both lines are about as long as each other, so that no word is on its own.
         val even = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading)
         trip.shortNightsText()?.let { Text("$it, counted as travel", style = even, color = MaterialTheme.colorScheme.tertiary) }
+    }
+}
+
+/** Leads from a saved trip to the others in its weekend or week. */
+@Composable
+private fun OtherTrips(form: Form, onClick: () -> Unit) {
+    OutlinedButton(onClick, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
+        Text("See other trips that ${if (form.weekendOnly) "weekend" else "week"}")
     }
 }
 
