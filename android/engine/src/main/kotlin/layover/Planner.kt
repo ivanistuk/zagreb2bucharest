@@ -130,7 +130,7 @@ class Planner(
         val triedByTrain = mutableListOf<Candidate>()
         val byTrain = async {
             if (!withTrains) return@async emptyList()
-            // Trains run alike on most days and cost about the same, so a few days are enough.
+            // Trains run alike on most days, and their prices are mostly guesses, so a few days are enough.
             val direct = railHome.await().any { it.id == q.destination.id } && q.minNights == 0
             val straight = if (direct) q.days.take(3).flatMap { rides.straight(it, byTrain = true) } else emptyList()
             val railFirst = hubs(railHome.await(), home + away, byTrain = true)

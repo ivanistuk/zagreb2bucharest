@@ -44,7 +44,11 @@ is done, when you open a trip and when it checks a saved one: it asks Kiwi for f
 per person, for the numbers in between. That takes a few seconds, or longer right after a search, because Kiwi refuses some questions when there are more
 than about 40 in a minute. No number means that there are enough seats, that Kiwi didn't answer, or that its price is too far from the one you see.
 
-**Trains** have real times, but most have no price, so the app guesses one and writes "about".
+**Trains** have real times, but most have no price, so the app guesses one from the distance and writes "about". For fast trains in,
+to and from Germany, the guess is higher shortly before the ride and for Fridays and Sundays, and lower for tickets bought months ahead. That's from a
+[report](https://www.vzbv.de/sites/default/files/2026-08/26-07-28_DB-Preismonitoring_Chartbericht_V2.pdf) by German consumer advocates
+on what the cheapest tickets between the five biggest cities cost from June 2024 to April 2026. The numbers stand in
+`android/engine/src/main/kotlin/layover/Trains.kt` and need updating by hand.
 
 From Zagreb to Ljubljana, Maribor, Graz, Villach, Salzburg, Vienna, Munich (by day) and Budapest, and from
 Rijeka to Ljubljana, it uses the fares that the Croatian railway [publishes](https://hzpp.hr/en/international/europe-by-train).
@@ -157,7 +161,7 @@ changes", with a button to exempt it from battery saving. If you force-stop the 
 "Refresh" checks all of them again, or only those of a weekend if you've opened one. If a site doesn't answer, the
 older price stays and the app says so.
 
-**Booking:** the buttons on a trip's screen open the site to book on. Wizz Air's and Ryanair's open their own app instead, if
+**Booking:** the buttons on a trip's screen open the site to book on. For most trains, that's only the railway's start page. Wizz Air's and Ryanair's open their own app instead, if
 it's installed. In Ryanair's app, the search is filled in and "Let's go" shows the flight. That kind of link isn't documented, so
 an update of Ryanair's app can break it.
 

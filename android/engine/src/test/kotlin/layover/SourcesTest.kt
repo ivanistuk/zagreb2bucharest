@@ -3,6 +3,7 @@ package layover
 import java.io.File
 import java.net.ConnectException
 import java.net.UnknownHostException
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import kotlin.io.path.createTempDirectory
@@ -577,6 +578,29 @@ class TransitousTest {
         }
         val linz = City("far", "Linz", "AT", 48.306, 14.286)
         assertEquals(2 * trainEstimate(distanceKm(ZAG.lat, ZAG.lon, linz.lat, linz.lon), false), ride(ZAG, linz, adults = 2).fare)
+    }
+
+    @Test
+    fun `a fast train to, from or in Germany costs more shortly before and at the weekend`() = runBlocking {
+        val frankfurt = City("fra", "Frankfurt", "DE", 50.107, 8.664)
+        val duesseldorf = City("dus", "Düsseldorf", "DE", 51.220, 6.794) // EUR 21 by its distance
+        fun part(mode: String) = part(mode, "ICE 722", "A", "01T06:09", "B", "01T08:00", duesseldorf).replace("https://www.hzpp.hr/", "")
+        suspend fun ride(daysAhead: Long, mode: String = "HIGHSPEED_RAIL", adults: Int = 1) =
+            transitous(START.minusDays(daysAhead)) { plan(listOf(part(mode))) }.rides(frankfurt, duesseldorf, START, adults).single()
+        assertEquals(DayOfWeek.MONDAY, START.dayOfWeek)
+        assertEquals(listOf(27.0, 27.0, 22.0, 17.0, 10.0, 10.0), listOf(0L, 4L, 14L, 24L, 87L, 200L).map { ride(it).fare })
+        assertEquals(2 * 27.0, ride(4, adults = 2).fare)
+        assertEquals(listOf(21.0, 21.0), listOf(4L, 87L).map { ride(it, "REGIONAL_RAIL").fare }) // the same every day
+        val eindhoven = City("ein", "Eindhoven", "NL", 51.443, 5.479) // EUR 29
+        suspend fun abroad(from: City, to: City) = transitous(START.minusDays(4)) { plan(listOf(part("LONG_DISTANCE"))) }.rides(from, to, START, 1).single().fare
+        assertEquals(listOf(37.0, 37.0), listOf(abroad(frankfurt, eindhoven), abroad(eindhoven, frankfurt)))
+        assertEquals(54.4, abroad(munich, ZAG)) // the Croatian railway's fare is known
+        val week = (0L..6L).map { germanEstimate(394.0, START.plusDays(it), ahead = 24) } // as far as those cities are from each other on average
+        assertEquals(listOf(32.0, 26.0, 26.0, 36.0, 45.0, 34.0, 45.0), week)
+        assertEquals(7.0, germanEstimate(20.0, START.plusDays(1), ahead = 87))
+        // Its timetable names no site to book on, others do.
+        assertEquals("https://int.bahn.de/en" to true, ride(4).let { it.url to Trip(listOf(it), 1).estimated })
+        assertEquals("https://www.hzpp.hr/", ride(munich, graz).url)
     }
 
     @Test

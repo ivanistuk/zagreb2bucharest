@@ -75,7 +75,7 @@ fun Leg.trainPriceText(): String {
 }
 
 /** "hzpp.hr" */
-fun siteName(url: String): String = url.substringAfter("://").substringBefore("/").removePrefix("www.")
+fun siteName(url: String): String = url.substringAfter("://").substringBefore("/").removePrefix("www.").removePrefix("int.")
 
 fun ZonedDateTime.time(): String = format(TIME)
 fun ZonedDateTime.day(): String = format(DAY)

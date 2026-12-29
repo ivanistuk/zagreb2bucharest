@@ -8,6 +8,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -37,6 +38,28 @@ private const val COUCHETTE = 20
 
 /** Roughly what a ticket bought early costs per person, fitted to the fares from Zagreb on seat61.com. */
 fun trainEstimate(km: Double, sleeper: Boolean): Double = (6 + 0.085 * km).roundToInt() + if (sleeper) COUCHETTE.toDouble() else 0.0
+
+/**
+ * The same for a fast train in Germany, where that depends on the [day] and on how many days [ahead] it is. From what
+ * the cheapest tickets between its five biggest cities cost from June 2024 to April 2026, for which [trainEstimate] says EUR 40 on average:
+ * https://www.vzbv.de/sites/default/files/2026-08/26-07-28_DB-Preismonitoring_Chartbericht_V2.pdf
+ * There are no such numbers for trains across the border, but Deutsche Bahn's cheap tickets for them are just as limited.
+ */
+internal fun germanEstimate(km: Double, day: LocalDate, ahead: Long): Double {
+    val (before, after) = GERMAN_FARES.zipWithNext().find { (_, b) -> ahead <= b.first } ?: GERMAN_FARES.takeLast(2).let { it[0] to it[1] }
+    val part = ((ahead - before.first).toDouble() / (after.first - before.first)).coerceIn(0.0, 1.0)
+    val usual = before.second + (after.second - before.second) * part
+    return (trainEstimate(km, sleeper = false) * usual / 40 * GERMAN_DAYS.getValue(day.dayOfWeek) / GERMAN_DAYS.values.average()).roundToInt().toDouble().coerceAtLeast(GERMAN_LEAST)
+}
+
+/** What a ticket costs by how many days ahead you buy it: in the week before, three weeks before and twelve weeks before. */
+private val GERMAN_FARES = listOf(4 to 56.0, 24 to 36.0, 87 to 20.0)
+
+/** What it costs by the day of the ride. */
+private val GERMAN_DAYS = DayOfWeek.entries.zip(listOf(34.0, 28.0, 28.0, 38.0, 48.0, 36.0, 48.0)).toMap()
+
+/** Deutsche Bahn sells no cheaper ones, apart from discounts. */
+private const val GERMAN_LEAST = 7.0
 
 /**
  * Trains from Transitous, a volunteer-run service with timetables from all over
@@ -158,11 +181,12 @@ class Transitous(
         val sleeps = segments.any { it.sleeper && Duration.between(it.depart, it.arrive).toHours() >= 5 }
         val leg = Leg(
             Mode.TRAIN, segments.first().fromCity, segments.last().toCity, segments.first().depart, segments.last().arrive,
-            price(from, to, sleeps, adults, segments.first().depart.toLocalDate()),
+            price(from, to, sleeps, adults, segments.first().depart.toLocalDate(), fast = used.any { it.text("mode") in LONG_DISTANCE }),
             segments.map { it.carrier }.filter { it.isNotEmpty() }.distinct().joinToString(" + "),
             segments.map { it.number }.filter { it.isNotEmpty() }.joinToString(" + "),
             segments.size - 1, segments,
-            url = used.first().textOrNull("agencyUrl").orEmpty().takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(),
+            // The German timetable names no sites, but Deutsche Bahn sells tickets for nearly all trains there.
+            url = used.first().textOrNull("agencyUrl").orEmpty().takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: if (GERMANY in listOf(from.country, to.country)) BAHN else "",
         )
         val route = Hzpp.route(from, to).takeIf { !sleeps } ?: return leg
         // A last hop from one station of the city to another, as in Budapest, doesn't count as a change.
@@ -171,9 +195,13 @@ class Transitous(
     }
 
     /** For the whole party: what HŽPP asks on this route, if it's known, or else a guess. */
-    private fun price(a: City, b: City, sleeper: Boolean, adults: Int, day: LocalDate): Double =
-        Hzpp.route(a, b).takeIf { !sleeper }?.price(adults, day, today())
-            ?: (trainEstimate(distanceKm(a.lat, a.lon, b.lat, b.lon), sleeper) * adults)
+    private fun price(a: City, b: City, sleeper: Boolean, adults: Int, day: LocalDate, fast: Boolean = false): Double {
+        Hzpp.route(a, b).takeIf { !sleeper }?.let { return it.price(adults, day, today()) }
+        val km = distanceKm(a.lat, a.lon, b.lat, b.lon)
+        // Regional trains cost the same every day.
+        val german = fast && !sleeper && GERMANY in listOf(a.country, b.country)
+        return adults * if (german) germanEstimate(km, day, ChronoUnit.DAYS.between(today(), day)) else trainEstimate(km, sleeper)
+    }
 
     private fun time(stamp: String, place: JsonObject, city: City) =
         Instant.parse(stamp).atZone(place.textOrNull("tz")?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: city.zone)
@@ -193,6 +221,9 @@ class Transitous(
         val TRAINS = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "REGIONAL_RAIL", "SUBURBAN", "NIGHT_RAIL")
         const val SEATED = "HIGHSPEED_RAIL,LONG_DISTANCE,REGIONAL_RAIL,SUBURBAN,SUBWAY"
         const val SLEEPER = "NIGHT_RAIL,SUBURBAN,SUBWAY"
+
+        const val GERMANY = "DE"
+        const val BAHN = "https://int.bahn.de/en"
 
         const val ANYWHERE = "45.804,15.979"
         val WINDOW_END = Regex("""timetable window \[[^,\]]*, (\d{4}-\d\d-\d\d) (\d\d:\d\d)\[""") // the end isn't part of it

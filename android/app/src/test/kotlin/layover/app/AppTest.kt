@@ -306,7 +306,7 @@ class FormatTest {
         assertEquals("Night train, 1 change", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })
         assertEquals(emptyList(), train(false).warnings())
         assertEquals(List(3) { "€60" }, Trip(listOf(TO_BANEASA), 1).let { listOf(it.priceText(false), it.shortPriceText(false), it.priceLabel(false, SpanStyle()).text) })
-        assertEquals("hzpp.hr", siteName("https://www.hzpp.hr/en"))
+        assertEquals(listOf("hzpp.hr", "bahn.de"), listOf("https://www.hzpp.hr/en", "https://int.bahn.de/en").map(::siteName))
     }
 
     @Test
