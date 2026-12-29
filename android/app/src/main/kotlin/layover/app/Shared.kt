@@ -23,7 +23,7 @@ class Shared private constructor(app: Context) {
     private val ryanair = Ryanair(http)
 
     /** Transitous wants a contact with every request, so there are no trains without one. */
-    private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "Zagreb2Bucharest/${BuildConfig.VERSION_NAME} (+$it)") }
+    private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "ZaBu/${BuildConfig.VERSION_NAME} (+$it)") }
     val hasTrains = trains != null
     val planner = Planner(flixbus, kiwi, ryanair, trains)
     private val rechecker = Rechecker(flixbus, kiwi, ryanair)

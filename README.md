@@ -1,4 +1,6 @@
-# Zagreb2Bucharest
+# ZaBu
+
+Short for Zagreb and Bucharest, but it works between other cities too.
 
 Finds cheap one-way trips that combine a bus or train with a flight from another city,
 such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
