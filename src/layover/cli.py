@@ -8,7 +8,7 @@ from datetime import date, time
 from pathlib import Path
 
 from .http import Cache, Http, SourceError, default_cache_path
-from .models import Leg, Trip, best_by_nights
+from .models import VISIT_FROM, Leg, Trip, best_by_nights
 from .search import Query, Result, Search
 from .sources.flixbus import FlixBus
 from .sources.ignav import Ignav
@@ -129,8 +129,9 @@ def _print(result: Result, trips: list[Trip], q: Query, everything: bool) -> Non
         if several and (n == 1 or trips[n - 2].nights != t.nights):
             print(f"\n== {t.nights or 'No'} night{'' if t.nights == 1 else 's'} on the way ==")
         via = f"via {t.via}" if t.via else "direct" if not any(x.changes for x in t.legs) else "with a change"
-        stay = f", {t.nights} night{'s' if t.nights > 1 else ''} there (lodging not included)" if t.nights else ""
-        travel = _hours(t.travel_hours) + (" travelling" if t.nights else " door to door")
+        short = f", only {_hours(t.layover.total_seconds() / 3600)}" if t.layover < VISIT_FROM else ""
+        stay = f", {t.nights} night{'s' if t.nights > 1 else ''} there{short} (lodging not included)" if t.nights else ""
+        travel = _hours(t.travel_hours) + (" travelling" if t.travel_hours < t.elapsed_hours else " door to door")
         print(f"\n{n}. €{t.price:.0f} · {travel} · {t.depart:%a %d %b} · {via}{stay}")
         for leg in t.legs:
             _print_leg(leg)

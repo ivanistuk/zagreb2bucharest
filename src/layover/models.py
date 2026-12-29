@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+VISIT_FROM = timedelta(hours=7)  # a shorter stay overnight is part of the travelling
+
 
 @dataclass(frozen=True)
 class Leg:
@@ -50,9 +52,9 @@ class Trip:
 
     @property
     def travel_hours(self) -> float:
-        """Door-to-door time. A stay of one or more nights is a visit, not
-        travel, so the layover is left out for those trips."""
-        if self.nights:
+        """Door-to-door time. A stay overnight that's long enough to sleep is a
+        visit, not travel, so the layover is left out for those trips."""
+        if self.nights and self.layover >= VISIT_FROM:
             return self.elapsed_hours - self.layover.total_seconds() / 3600
         return self.elapsed_hours
 

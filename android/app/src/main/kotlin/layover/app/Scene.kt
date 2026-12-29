@@ -6,6 +6,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ColorScheme
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Density
@@ -138,9 +142,13 @@ fun SkyBar(horizon: Horizon, content: @Composable () -> Unit) {
 /** What's to be seen at the lower edge of a scene, and how high the [ground] in it is. */
 enum class View(val height: Dp, val ground: Dp) { BUS(112.dp, 20.dp), TRAIN(112.dp, 20.dp), FLIGHT(112.dp, 0.dp), CITY(124.dp, 12.dp) }
 
-/** A part of the trip: what happens there, with the sky of that hour and a picture below. */
+/** What has to stay free at the left and the right, such as next to the camera when the phone is held sideways. */
 @Composable
-fun Scene(mood: Mood, view: View, modifier: Modifier = Modifier, city: String = "", content: @Composable ColumnScope.() -> Unit) {
+fun PaddingValues.sides(): PaddingValues = LocalLayoutDirection.current.let { PaddingValues(start = calculateStartPadding(it), end = calculateEndPadding(it)) }
+
+/** A part of the trip: what happens there, with the sky of that hour and a picture below. They go on at the [sides], but the content doesn't. */
+@Composable
+fun Scene(mood: Mood, view: View, sides: PaddingValues, modifier: Modifier = Modifier, city: String = "", content: @Composable ColumnScope.() -> Unit) {
     val moon = painterResource(R.drawable.ic_moon)
     val plane = painterResource(R.drawable.ic_flight)
     MoodTheme(mood) {
@@ -149,7 +157,7 @@ fun Scene(mood: Mood, view: View, modifier: Modifier = Modifier, city: String = 
                 val sky = size.height - view.height.toPx()
                 drawRect(Brush.verticalGradient(listOf(mood.top, mood.middle), endY = sky), size = Size(size.width, sky + 1))
                 translate(top = sky) { Picture(Size(size.width, view.height.toPx()), this).draw(mood, view, moon, plane, city) }
-            }.padding(bottom = view.height),
+            }.padding(sides).padding(bottom = view.height),
             content = content,
         )
     }

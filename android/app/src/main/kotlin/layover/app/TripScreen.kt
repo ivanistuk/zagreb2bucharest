@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -91,11 +88,10 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
             }
         }
     } }) { insets ->
-        val direction = LocalLayoutDirection.current
-        val page = Modifier.padding(start = insets.calculateStartPadding(direction), end = insets.calculateEndPadding(direction), top = insets.calculateTopPadding())
-        Column(page.fillMaxSize().verticalScroll(scroll).padding(bottom = insets.calculateBottomPadding())) {
+        val sides = insets.sides()
+        Column(Modifier.padding(top = insets.calculateTopPadding()).fillMaxSize().verticalScroll(scroll).padding(bottom = insets.calculateBottomPadding())) {
             MoodTheme(chapters.first().second) {
-                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(sides).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Head(trip, open, route, club)
                     val before = saved ?: open.from
                     val news = trip.leftText(now)?.let(::listOf) ?: (
@@ -108,8 +104,8 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
                 }
             }
-            Journey(trip, chapters, horizon, club, now)
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Journey(trip, chapters, horizon, sides, club, now)
+            Column(Modifier.padding(sides).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (trip.leftText(now) == null) listOfNotNull(trip.ticketsText(), trip.priceNote(open.checked)).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
                 if (others.isNotEmpty()) Others(trip, others, club) { model.open(it, open.checked) }
                 if (trip.byTrain || others.any { it.byTrain }) TrainCredit()
@@ -135,6 +131,7 @@ private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
         Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
         listOfNotNull(trip.permitText(), "${trip.nightsText()}, lodging not included".takeIf { trip.nights > 0 })
             .forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        trip.shortNightsText()?.let { Text("$it, counted as travel time", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
     }
 }
 
@@ -200,7 +197,7 @@ private fun Context.share(title: String, text: String) {
 
 /** The whole trip from door to door: a scene for each ride, flight and night, under the sky of that hour. */
 @Composable
-private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Horizon, club: Boolean, now: Instant) {
+private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Horizon, sides: PaddingValues, club: Boolean, now: Instant) {
     // Every day is named once, where it begins.
     val stops = trip.legs.flatMap { leg -> if (leg.mode == Mode.TRANSFER) emptyList() else leg.hops().flatMap { listOf(it.first, it.second) } }
     val (first, last) = trip.legs.first() to trip.legs.last()
@@ -210,7 +207,7 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
     val days = all.filterIndexed { i, stop -> i == 0 || stop.time.toLocalDate() != all[i - 1].time.toLocalDate() }.toSet()
     chapters.forEachIndexed { number, (chapter, mood) ->
         if (chapter.before != null) {
-            Night(trip, chapter.before, mood, now, Modifier.scene(horizon, number, mood, View.CITY))
+            Night(trip, chapter.before, mood, sides, now, Modifier.scene(horizon, number, mood, View.CITY))
             return@forEachIndexed
         }
         val legs = (chapter.first..chapter.last).map { it to trip.legs[it] }
@@ -219,7 +216,7 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
             Mode.TRAIN -> View.TRAIN
             else -> View.FLIGHT
         }
-        Scene(mood, view, Modifier.scene(horizon, number, mood, view)) {
+        Scene(mood, view, sides, Modifier.scene(horizon, number, mood, view)) {
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
                 @Composable
@@ -264,10 +261,10 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
 
 /** A stay in a city before leg [i], with a button to look for a bed. */
 @Composable
-private fun Night(trip: Trip, i: Int, mood: Mood, now: Instant, modifier: Modifier) {
+private fun Night(trip: Trip, i: Int, mood: Mood, sides: PaddingValues, now: Instant, modifier: Modifier) {
     val stay = trip.nightsBefore(i) ?: return
     val links = LocalUriHandler.current
-    Scene(mood, View.CITY, modifier, stay.city) {
+    Scene(mood, View.CITY, sides, modifier, stay.city) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp)) {
             Text(if (stay.nights == 1) "Night in ${stay.city}" else "${nights(stay.nights)} in ${stay.city}", style = MaterialTheme.typography.headlineMedium)
             Text(

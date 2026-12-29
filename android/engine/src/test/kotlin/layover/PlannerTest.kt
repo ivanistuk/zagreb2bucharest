@@ -799,6 +799,21 @@ class RankingTest {
     }
 
     @Test
+    fun `a night that's too short to sleep counts as travel time`() {
+        fun by(time: Duration, vararg more: Stay) = Trip(listOf(bus(FRIDAY, "18:00", "23:00"), flight(FRIDAY.plusDays(1), "08:00", "10:00")), 1, listOf(Stay("Venice", 1, time)) + more)
+        val (short, long) = by(Duration.ofMinutes(419)) to by(Duration.ofHours(7))
+        assertEquals(listOf(short.elapsed, long.elapsed - Duration.ofHours(7)), listOf(short, long).map { it.travelTime })
+        assertEquals(listOf(short.stays, emptyList()), listOf(short, long).map { it.shortNights })
+        // It's still a night, and a few hours in a city by day are no visit either.
+        assertEquals(1, short.nights)
+        val both = by(Duration.ofHours(5), Stay("Rome", 1, Duration.ofHours(8)), Stay("Bari", 0, Duration.ofHours(9)))
+        assertEquals(both.elapsed - Duration.ofHours(8), both.travelTime)
+        assertEquals(listOf("Venice"), both.shortNights.map { it.city })
+        // For the same price, the one with time to sleep is better.
+        assertEquals(listOf(long), unbeaten(listOf(short, long), wizzClub = false))
+    }
+
+    @Test
     fun `all trips are listed once per flight, and the other buses are found from there`() {
         fun by(bus: Leg, flight: Leg, nights: Int = 0) = Trip(listOf(bus, flight), 1, listOf(Stay("Budapest", nights, Duration.ZERO)))
         val evening = flight(FRIDAY, "18:00", "19:30")

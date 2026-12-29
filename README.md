@@ -79,6 +79,9 @@ with Ryanair and on to Bucharest with Wizz Air the next day. With a cabin bag, t
 If a bus or train stops at the airport and there's a night until the flight, or between a flight and a bus from the airport, the app
 counts the way into the city and back.
 
+**Short nights:** the time in a city overnight isn't counted as travel time if it's 7 hours or more. A shorter one is, because it's
+hardly enough to sleep, and the trip says "Only 5 h 15 min in Venice". So a trip like that only comes first if it's worth it.
+
 **Options:** nights, the longest ride, the time at the airport, trains, people and discounts are behind one line on the first screen,
 which says what they're set to. Tap it to change them. When you choose a city, those of your recent searches are listed first.
 
@@ -197,7 +200,7 @@ Run `uv sync` once, then:
 ```
 
 - `--max-ride` is the longest bus ride in hours (default 5).
-- `--nights` is how long to stay in the layover city. The time in the city isn't counted as travel time, but getting to and from its airport is. Lodging isn't included in the price.
+- `--nights` is how long to stay in the layover city. The time in the city isn't counted as travel time if it's 7 hours or more, but getting to and from its airport is. Lodging isn't included in the price.
 - `--weekend` allows only trips from Friday 16:00 to Sunday (`--friday-from` changes the time).
 - `--hour-value` is what an hour is worth to you in EUR. It only affects the order.
 - `--json` prints the result for other programs.

@@ -93,7 +93,14 @@ data class Leg(
 
 /** A stop in a [city] on the way, between a ride and a flight or between two flights. Its [time] leaves out getting to and from the airport and the wait there. Trips saved before 1.17 have no [country]. */
 @Serializable
-data class Stay(val city: String, val nights: Int, val time: Duration, val country: String = "")
+data class Stay(val city: String, val nights: Int, val time: Duration, val country: String = "") {
+    /** Long enough to sleep there, so it's a visit. A shorter one is part of the travelling, even at night. */
+    val isVisit: Boolean get() = nights > 0 && time >= VISIT_FROM
+
+    companion object {
+        val VISIT_FROM: Duration = Duration.ofHours(7)
+    }
+}
 
 /** Less [time] than [usual] at an [airport]: before a flight, or to [change] between two that are booked one by one. */
 @Serializable
@@ -109,8 +116,11 @@ data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = em
     val via: String get() = stays.joinToString(" and ") { it.city }
     val nights: Int get() = stays.sumOf { it.nights }
 
-    /** A stay of one or more nights is a visit, not travel, so it's left out. */
-    val travelTime: Duration get() = stays.filter { it.nights > 0 }.fold(elapsed) { rest, stay -> rest - stay.time }
+    /** Without the visits on the way. */
+    val travelTime: Duration get() = stays.filter { it.isVisit }.fold(elapsed) { rest, stay -> rest - stay.time }
+
+    /** The nights that are too short to be a visit. */
+    val shortNights: List<Stay> get() = stays.filter { it.nights > 0 && !it.isVisit }
 
     val byTrain: Boolean get() = legs.any { it.mode == Mode.TRAIN }
 

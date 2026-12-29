@@ -245,6 +245,13 @@ def test_overnight_trips_do_not_hide_same_day_ones():
     assert best_by_nights([overnight, same_day], 10, 8) == [same_day, overnight]
 
 
+def test_a_night_too_short_to_sleep_counts_as_travel_time():
+    legs = trip(20, 15).legs
+    short, long = (Trip(legs, "Venice", 1, timedelta(minutes=m)) for m in (419, 420))
+    assert (short.travel_hours, long.travel_hours) == (15, 8)
+    assert pareto([short, long]) == [long]
+
+
 def test_says_why_when_no_bus_fits():
     result = search([bus(FRIDAY, "07:30", "13:00")], [flight(FRIDAY, "20:00", "21:30")])
     assert not result.trips and "--max-ride" in result.notes[0]

@@ -221,6 +221,14 @@ fun changeText(arrive: ZonedDateTime, depart: ZonedDateTime): String =
 /** "1 night in Budapest and 2 nights in Lisbon" */
 fun Trip.nightsText(): String = stays.filter { it.nights > 0 }.joinToString(" and ") { "${nights(it.nights)} in ${it.city}" }
 
+/** "Only 5 h 15 min in Venice", or null when every night is long enough. */
+fun Trip.shortNightsText(): String? =
+    shortNights.takeIf { it.isNotEmpty() }?.joinToString(" and ", prefix = "Only ") { "${it.time.short()} in ${it.city}" }
+
+/** What the times of trips with nights on the way leave out. */
+fun List<Trip>.stayText(): String =
+    if (all { it.shortNights.isEmpty() }) "The times are without the stay" else "The times are without a stay of ${Stay.VISIT_FROM.toHours()} hours or more"
+
 /** Why a missed connection costs you, or null when there's only one ride or flight. */
 fun Trip.ticketsText(): String? {
     if (main.size < 2) return null
@@ -409,7 +417,7 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     }
     val head = listOfNotNull(
         "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",
-        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, permitText(), discountText(club),
+        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, shortNightsText(), permitText(), discountText(club),
     ).plus(squeezes.map { it.text() }).joinToString("\n")
     val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
@@ -449,8 +457,12 @@ fun Settings.optionsText(hasTrains: Boolean): String = listOf(
     if (wizzClub && !form.cabinBag) "Wizz club" else null,
 ).inOneLine()
 
-/** Lines break only between the parts, and after "Rides up to", which is too long for one line of large text. */
-private fun List<String?>.inOneLine() = filterNotNull().joinToString("$NBSP· ") { it.replace(' ', NBSP).replace("up${NBSP}to$NBSP", "up${NBSP}to ") }
+/** Lines break only between the parts. */
+private fun List<String?>.inOneLine() = filterNotNull().joinToString("$NBSP· ") { it.replace(' ', NBSP) }
+
+/** The same with breaks inside the parts, too, for when one is wider than the line. Only a number stays with what it counts: "7 h 30 min" */
+fun String.breakable(): String =
+    replace(Regex("(?<![0-9])$NBSP(?!·)"), " ").replace(Regex("(?<=[0-9]${NBSP}h) (?=[0-9])"), "$NBSP")
 
 /** What a message about a search is about: "Zagreb → Bucharest, 2 adults" */
 fun Form.about(): String = "$route, ${people(adults)}"
@@ -466,5 +478,5 @@ fun Trip.leftText(now: Instant): String? = when {
     else -> null
 }
 
-/** "11 h 56 min door to door" */
-fun Trip.timeText(): String = travelTime.short() + if (nights > 0) " travelling" else " door to door"
+/** "11 h 56 min door to door", or "travelling" if a visit is left out */
+fun Trip.timeText(): String = travelTime.short() + if (travelTime < elapsed) " travelling" else " door to door"

@@ -496,6 +496,10 @@ class FormatTest {
             Prices checked on Mon 1 Feb. They can change until you book.
         """.trimIndent(), trip.shareText("Zagreb → Bucharest", true, checked, ZoneId.of("Europe/Zagreb")))
         assertTrue(trip.shareText("Zagreb → Bucharest", false, null).endsWith("\n\nPrices can change until you book."))
+        // With too little time to sleep, the night is part of the travelling.
+        val short = trip.copy(stays = listOf(Stay("Budapest", 1, Duration.ofMinutes(315))))
+        assertEquals(listOf("€108 for 2 adults, 27 h 55 min door to door", "1 night in Budapest, lodging not included", "Only 5 h 15 min in Budapest"),
+            short.shareText("Zagreb → Bucharest", true, checked).lines().subList(1, 4))
     }
 
     @Test
@@ -637,6 +641,26 @@ class SavedTripTest {
         assertEquals(listOf(false, true), listOf(at(2, 7, 29), at(2, 7, 30)).map { saved.hasLeft(it.toInstant()) })
         assertEquals(listOf(false, true), listOf(at(3, 19, 59), at(3, 20, 1)).map { saved.isOver(it.toInstant()) })
         assertEquals(listOf(null, "On the way now", "On the way now", "This trip is over"), listOf(at(2, 7, 29), at(2, 7, 30), at(2, 19, 59), at(2, 20)).map { trip.leftText(it.toInstant()) })
+    }
+
+    @Test
+    fun `a night that's too short is named with its hours`() {
+        fun trip(vararg stays: Stay) = Trip(listOf(Leg(Mode.BUS, "Zagreb", "Venice", at(1, 18), at(3, 9), 17.0)), 1, stays.toList())
+        val (venice, rome, bari) = listOf(Stay("Venice", 1, Duration.ofMinutes(315)), Stay("Rome", 1, Duration.ofHours(4)), Stay("Bari", 1, Duration.ofHours(12)))
+        assertEquals(listOf(null, "Only 5 h 15 min in Venice", "Only 5 h 15 min in Venice and 4 h in Rome"),
+            listOf(trip(bari, Stay("Pula", 0, Duration.ofHours(3))), trip(venice, bari), trip(venice, rome)).map { it.shortNightsText()?.plain() })
+        assertEquals(listOf("27 h travelling", "39 h door to door"), listOf(trip(venice, bari), trip(venice)).map { it.timeText().plain() })
+        assertEquals("The times are without the stay", listOf(trip(bari)).stayText())
+        assertEquals("The times are without a stay of 7 hours or more", listOf(trip(bari), trip(venice)).stayText())
+    }
+
+    @Test
+    fun `the parts of a text stay whole as long as they fit`() {
+        val text = Form(null, null, "2027-01-08", "2027-01-31", maxRideHours = 7.5f, avoidNight = true).describe()
+        fun pieces(text: String) = text.split(' ').map { it.plain() }
+        assertEquals(listOf("Fri 8 Jan – Sun 31 Jan ·", "rides up to 7 h 30 min ·", "not at night"), pieces(text))
+        assertEquals(listOf("Fri", "8 Jan", "–", "Sun", "31 Jan ·", "rides", "up", "to", "7 h 30 min ·", "not", "at", "night"), pieces(text.breakable()))
+        assertEquals(text.plain(), text.breakable().plain())
     }
 
     @Test

@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,7 +69,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -130,15 +127,15 @@ fun SearchScreen(model: LayoverViewModel) {
 private fun SearchPage(model: LayoverViewModel, scroll: ScrollState, horizon: Horizon, mood: Mood, onPick: (Picking) -> Unit) {
     val form = model.settings.form
     Scaffold(bottomBar = { FindBar(enabled = form.from != null && form.to != null && form.from != form.to) { model.start() } }) { insets ->
-        val direction = LocalLayoutDirection.current
-        Column(Modifier.fillMaxSize().padding(start = insets.calculateStartPadding(direction), end = insets.calculateEndPadding(direction), bottom = insets.calculateBottomPadding())) {
+        val sides = insets.sides()
+        Column(Modifier.fillMaxSize().padding(bottom = insets.calculateBottomPadding())) {
             SkyBar(horizon) { Spacer(Modifier.fillMaxWidth().height(insets.calculateTopPadding())) }
             Column(Modifier.verticalScroll(scroll)) {
                 val saved = model.savedTrips.isNotEmpty()
-                Scene(mood, View.BUS, Modifier.scene(horizon, 0, mood, View.BUS)) {
+                Scene(mood, View.BUS, sides, Modifier.scene(horizon, 0, mood, View.BUS)) {
                     Text(if (saved) "Saved trips" else "Where to?", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), style = MaterialTheme.typography.headlineLarge)
                 }
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.padding(sides).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (saved) {
                         SavedTrips(model)
                         Text("Where to?", style = MaterialTheme.typography.headlineMedium)
@@ -400,10 +397,15 @@ private fun PlaceRow(label: String, place: Place?, start: Boolean, onClick: () -
 
 @Composable
 private fun Field(label: String?, value: String, detail: String?, modifier: Modifier) {
+    // Its parts stay whole unless one is wider than the line, as with large text.
+    var broken by remember(detail) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (label != null) Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleMedium)
-        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (detail != null) Text(
+            if (broken) detail.breakable() else detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            onTextLayout = { text -> if (!broken) broken = (0 until text.lineCount - 1).any { detail[text.getLineEnd(it) - 1] != ' ' } },
+        )
     }
 }
 

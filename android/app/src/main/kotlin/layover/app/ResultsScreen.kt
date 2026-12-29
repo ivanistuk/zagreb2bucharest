@@ -202,7 +202,7 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, period: Period?, 
             // Those that another one beats don't need a picture.
             val others = rest[nights].orEmpty()
             if (others.isNotEmpty()) {
-                part("others $nights") { GroupHeader(if (others.size == 1) "1 other" else "${others.size} others, best first", "The times are without the stay".takeIf { nights > 0 }) }
+                part("others $nights") { GroupHeader(if (others.size == 1) "1 other" else "${others.size} others, best first", others.stayText().takeIf { nights > 0 }) }
                 trips(others, "others $nights", joined = true) { trip -> TripRow(trip, club, first = trip === others.first(), last = trip === others.last()) { model.open(trip, result.checked) } }
             }
         }
@@ -286,13 +286,14 @@ private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick:
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         TripHead(trip) {
             Text(trip.priceText(club), style = MaterialTheme.typography.headlineLarge)
-            Text(trip.travelTime.short() + if (trip.nights > 0) " travelling" else "", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(trip.travelTime.short() + if (trip.travelTime < trip.elapsed) " travelling" else "", style = MaterialTheme.typography.bodySmall, color = muted)
         }
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
             trip.changeTexts().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
+            trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             listOfNotNull(trip.permitText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
@@ -312,6 +313,7 @@ private fun TripRow(trip: Trip, club: Boolean, first: Boolean, last: Boolean, on
             Column(Modifier.weight(1f)) {
                 Text(trip.whenText(), style = MaterialTheme.typography.titleMedium)
                 Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
+                trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(trip.priceText(club), style = MaterialTheme.typography.titleLarge)
