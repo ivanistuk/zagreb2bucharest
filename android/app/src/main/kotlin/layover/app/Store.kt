@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.content.edit
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -19,13 +21,14 @@ data class Place(val id: String, val name: String, val country: String, val lat:
     }
 }
 
-/** What the search screen holds. Dates are ISO text, so they can be saved. */
+/** What the search screen holds. Dates are ISO text, so they can be saved. They always are, because the usual ones are others tomorrow. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Form(
     val from: Place? = null,
     val to: Place? = null,
-    val start: String = LocalDate.now().plusDays(14).toString(),
-    val end: String = LocalDate.now().plusDays(42).toString(),
+    @EncodeDefault val start: String = LocalDate.now().plusDays(14).toString(),
+    @EncodeDefault val end: String = LocalDate.now().plusDays(42).toString(),
     val weekendOnly: Boolean = false,
     val minNights: Int = 0,
     val maxNights: Int = 0,

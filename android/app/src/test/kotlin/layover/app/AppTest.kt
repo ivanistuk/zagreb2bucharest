@@ -1127,6 +1127,12 @@ class FormTest {
     }
 
     @Test
+    fun `a search keeps its dates, also if they are the usual ones`() {
+        val form = Form(from = zagreb, to = zagreb)
+        assertTrue(listOf(form.start, form.end).all { "\"$it\"" in Json.encodeToString(form) })
+    }
+
+    @Test
     fun `no search without both cities`() {
         assertNull(Form(from = zagreb).toQuery(Settings()))
         assertEquals("Zagreb", Form(from = zagreb, to = zagreb).toQuery(Settings())?.origin?.name)
