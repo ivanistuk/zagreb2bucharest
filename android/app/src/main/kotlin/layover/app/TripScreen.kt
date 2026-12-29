@@ -135,7 +135,7 @@ private fun Trip.moodOf(chapter: Chapter): Mood {
 private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
     Column {
         if (open.from != null) Text(route, style = MaterialTheme.typography.titleMedium)
-        Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall)
+        PriceText(trip, club, MaterialTheme.typography.displaySmall, MaterialTheme.typography.titleMedium)
         Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
         listOfNotNull(trip.permitText(), "${trip.nightsText()}, lodging not included".takeIf { trip.nights > 0 })
             .forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -196,7 +196,7 @@ private fun Others(trip: Trip, others: List<Trip>, club: Boolean, onOpen: (Trip)
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(other.priceText(club), style = MaterialTheme.typography.titleMedium)
+                        PriceText(other, club, MaterialTheme.typography.titleMedium)
                         Text(other.travelTime.short(), style = MaterialTheme.typography.bodySmall, color = muted)
                     }
                 }

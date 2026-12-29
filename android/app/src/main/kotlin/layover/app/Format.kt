@@ -44,6 +44,9 @@ fun cents(amount: Double): String = "€%.2f".format(Locale.ENGLISH, amount)
 /** Most train prices are only a guess, so a trip with one says so. */
 fun Trip.priceText(wizzClub: Boolean): String = (if (estimated) "about " else "") + euros(price(wizzClub))
 
+/** "~€54", for where there's no room for [priceText]. */
+fun Trip.shortPriceText(wizzClub: Boolean): String = (if (estimated) "~" else "") + euros(price(wizzClub))
+
 /** "Prices checked at 14:52", or between two times if they're more than a few minutes apart. Says the day if it isn't today. */
 fun ClosedRange<Instant>.text(now: ZonedDateTime = ZonedDateTime.now()): String {
     fun label(time: Instant) = time.atZone(now.zone).let { if (it.toLocalDate() == now.toLocalDate()) it.time() else it.dayAndTime() }

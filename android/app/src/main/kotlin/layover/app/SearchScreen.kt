@@ -350,14 +350,14 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
         }
         if (watched) Bell(muted)
         if (saved.missing == null) Column(horizontalAlignment = Alignment.End) {
-            Text(trip.priceText(club), style = MaterialTheme.typography.titleLarge)
+            PriceText(trip, club, MaterialTheme.typography.titleLarge)
             if (prices.move(club)) PriceLine(prices, club, Modifier.padding(top = 4.dp).size(64.dp, 20.dp))
         }
     }
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
         TripHead(trip) {
             if (saved.missing != null) return@TripHead
-            Text(trip.priceText(club), style = MaterialTheme.typography.headlineLarge)
+            PriceText(trip, club, MaterialTheme.typography.headlineLarge)
             if (prices.move(club)) PriceLine(prices, club, Modifier.padding(top = 4.dp).size(80.dp, 24.dp))
         }
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)) {

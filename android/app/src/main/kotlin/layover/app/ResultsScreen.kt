@@ -282,7 +282,8 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
                 ) {
                     Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp).align(Alignment.CenterHorizontally), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(period.text(), style = MaterialTheme.typography.labelSmall, softWrap = false)
-                        Text(trip?.priceText(club) ?: if (model.closer[period]?.finished == true) "none" else "none yet", style = MaterialTheme.typography.titleLarge, softWrap = false)
+                        if (trip != null) PriceText(trip, club, MaterialTheme.typography.titleLarge, short = true)
+                        else Text(if (model.closer[period]?.finished == true) "none" else "none yet", style = MaterialTheme.typography.titleLarge, softWrap = false)
                         // All of them stay as high as each other.
                         if (before.any { it != null }) Text(before[i].orEmpty(), style = MaterialTheme.typography.labelSmall, softWrap = false)
                     }
@@ -308,7 +309,7 @@ private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, others: String? =
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         TripHead(trip) {
-            Text(trip.priceText(club), style = MaterialTheme.typography.headlineLarge)
+            PriceText(trip, club, MaterialTheme.typography.headlineLarge)
             Text(trip.travelTime.short() + if (trip.travelTime < trip.elapsed) " travelling" else "", style = MaterialTheme.typography.bodySmall, color = muted)
         }
         Column(Modifier.animateContentSize().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { // the seats take a moment to find out
@@ -340,7 +341,7 @@ private fun TripRow(trip: Trip, club: Boolean, first: Boolean, last: Boolean, on
                 trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(trip.priceText(club), style = MaterialTheme.typography.titleLarge)
+                PriceText(trip, club, MaterialTheme.typography.titleLarge)
                 Text(trip.travelTime.short(), style = MaterialTheme.typography.bodySmall, color = muted)
             }
         }

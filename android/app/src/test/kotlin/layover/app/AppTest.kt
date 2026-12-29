@@ -1,5 +1,7 @@
 package layover.app
 
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.sp
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -296,11 +298,14 @@ class FormatTest {
             Segment("ÖBB", "RJ 1", "", "", "Graz Hbf", "Wien Hbf", at(1, 12), at(1, 14)),
         ))
         val trip = Trip(listOf(train(false), TO_BANEASA), 1, listOf(Stay("Vienna", 0, Duration.ofHours(4))))
-        assertEquals("about €89", trip.priceText(false))
+        assertEquals("about €89" to "~€89", trip.priceText(false) to trip.shortPriceText(false))
+        // The small "about" and the price stay on the same line.
+        val label = trip.priceLabel(false, SpanStyle(fontSize = 14.sp))
+        assertEquals("about${NBSP}€89" to listOf("about$NBSP"), label.text to label.spanStyles.map { label.text.substring(it.start, it.end) })
         assertEquals("Train, then Wizz Air, via Vienna", "${trip.summary()}, ${trip.route()}".plain())
         assertEquals("Night train, 1 change", Trip(listOf(train(true)), 1).let { "${it.summary()}, ${it.route()}" })
         assertEquals(emptyList(), train(false).warnings())
-        assertEquals("€60", Trip(listOf(TO_BANEASA), 1).priceText(false))
+        assertEquals(List(3) { "€60" }, Trip(listOf(TO_BANEASA), 1).let { listOf(it.priceText(false), it.shortPriceText(false), it.priceLabel(false, SpanStyle()).text) })
         assertEquals("hzpp.hr", siteName("https://www.hzpp.hr/en"))
     }
 
