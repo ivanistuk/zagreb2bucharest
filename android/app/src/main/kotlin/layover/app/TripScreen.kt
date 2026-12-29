@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Duration
@@ -131,7 +132,9 @@ private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
         Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
         listOfNotNull(trip.permitText(), "${trip.nightsText()}, lodging not included".takeIf { trip.nights > 0 })
             .forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        trip.shortNightsText()?.let { Text("$it, counted as travel time", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
+        // With a long name, both lines are about as long as each other, so that no word is on its own.
+        val even = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading)
+        trip.shortNightsText()?.let { Text("$it, counted as travel", style = even, color = MaterialTheme.colorScheme.tertiary) }
     }
 }
 
