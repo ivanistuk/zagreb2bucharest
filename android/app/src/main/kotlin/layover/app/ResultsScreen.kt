@@ -1,20 +1,18 @@
 package layover.app
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -28,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,17 +36,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import java.time.Duration
 import kotlin.math.roundToInt
 import layover.Options
 import layover.Step
@@ -61,7 +56,7 @@ fun ResultsScreen(model: LayoverViewModel, search: Search, title: String) {
     Scaffold(topBar = { BackBar(title, model::back) }) { insets ->
         when (search) {
             is Search.Running -> Middle(insets) {
-                CircularProgressIndicator()
+                RouteLoading()
                 Text(
                     when (search.step) {
                         Step.CITIES -> "Finding cities within reach…"
@@ -117,14 +112,12 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (period == null && model.periods.size > 1) item(key = "periods") { Periods(model, result.trips, unit) }
         if (result.trips.isNotEmpty()) {
-            item {
+            item(key = "sorting") {
                 Column {
                     SliderHeader("Worth paying to save an hour", euros(hourValue.toDouble()))
-                    Slider(
-                        hourValue, { v -> model.change { copy(hourValue = v.roundToInt().toFloat()) } }, valueRange = 0f..40f, colors = sliderColors(),
-                        modifier = Modifier.semantics { contentDescription = "Worth paying to save an hour, for sorting" },
-                    )
+                    RouteSlider(hourValue, { v -> model.change { copy(hourValue = v.roundToInt().toFloat()) } }, 0f..40f, 0, "Worth paying to save an hour, for sorting")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!model.settings.form.cabinBag) FilterChip(club, { model.change { copy(wizzClub = !wizzClub) } }, { Text("Wizz Discount Club") })
                         FilterChip(all, { all = !all }, { Text("Show all ${options.best.size}") })
@@ -134,7 +127,6 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, insets: PaddingVa
         } else if (search.finished && looking == null) {
             item { Text(if (tight.isEmpty()) "No trips found" else "Only tight trips found", style = MaterialTheme.typography.titleLarge) }
         }
-        if (period == null && model.periods.size > 1) item(key = "periods") { Periods(model, result.trips, unit) }
         val progress = when {
             search.refreshing -> "Checking the prices again, up to a minute"
             search.finished -> looking?.let { lookingText(it, model.looks, model::isSearched) }
@@ -194,17 +186,20 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
     val best = lowest.mapNotNull { it.second }.minOfOrNull { it.price(club) }?.let(::euros)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GroupHeader("Lowest price of each $unit", if (model.periods.size <= MOST_LOOKS) "Tap one to see only its trips" else "Tap one for a closer search that can find better trips")
-        LazyRow(Modifier.toTheEdges(), contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Up to four fill the row, so that all of them are in sight.
+        val shown = lowest.size.coerceIn(2, 4)
+        val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() - SIDE * 2 - GAP * (shown - 1) } / shown
+        LazyRow(Modifier.toTheEdges(), contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(GAP)) {
             items(lowest) { (period, trip) ->
                 val isBest = trip != null && euros(trip.price(club)) == best
                 Card(
                     onClick = { model.open(period) },
-                    modifier = Modifier.semantics { if (isBest) stateDescription = "Lowest of all" },
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.widthIn(min = width).semantics { if (isBest) stateDescription = "Lowest of all" },
                     colors = CardDefaults.cardColors(containerColor = if (isBest) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(period.text(), style = MaterialTheme.typography.bodyMedium)
-                        Text(trip?.priceText(club) ?: if (model.closer[period]?.finished == true) "none" else "none yet", style = MaterialTheme.typography.titleMedium)
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                        Text(period.text(), style = MaterialTheme.typography.labelMedium.copy(fontFamily = Narrow, fontWeight = FontWeight.SemiBold), softWrap = false)
+                        Text(trip?.priceText(club) ?: if (model.closer[period]?.finished == true) "none" else "none yet", style = MaterialTheme.typography.titleLarge, softWrap = false)
                     }
                 }
             }
@@ -214,6 +209,7 @@ private fun Periods(model: LayoverViewModel, trips: List<Trip>, unit: String) {
 
 /** The space at both sides of the list. */
 private val SIDE = 20.dp
+private val GAP = 6.dp
 
 /** Lets a row scroll all the way to the edges of the list. */
 private fun Modifier.toTheEdges() = layout { row, space ->
@@ -227,46 +223,19 @@ private fun TripCard(trip: Trip, club: Boolean, others: String? = null, onClick:
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(trip.priceText(club), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                Text(trip.travelTime.short() + if (trip.nights > 0) " travelling" else "", style = MaterialTheme.typography.titleMedium)
+            // With large letters, the time goes below the price.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(trip.priceText(club), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineSmall)
+                Text(trip.travelTime.short() + if (trip.nights > 0) " travelling" else "", Modifier.alignByBaseline(), style = MaterialTheme.typography.titleMedium)
             }
-            RouteBar(trip)
-            Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyLarge)
-            Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium, color = muted)
+            Times(trip)
+            Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
-            trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+            trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
-            trip.taxiText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+            trip.taxiText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.discountText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
-        }
-    }
-}
-
-/** The trip drawn to scale: bus, flight, and the time in between. */
-@Composable
-private fun RouteBar(trip: Trip) {
-    val colors = LocalRouteColors.current
-    val parts = buildList {
-        var last = trip.depart
-        for (leg in trip.legs) {
-            add(colors.pause to Duration.between(last, leg.depart))
-            if (leg.segments.size > 1) {
-                leg.segments.forEachIndexed { i, s ->
-                    if (i > 0) add(colors.pause to Duration.between(leg.segments[i - 1].arrive, s.depart))
-                    add(colors.of(leg.mode) to Duration.between(s.depart, s.arrive))
-                }
-            } else {
-                add(colors.of(leg.mode) to leg.duration)
-            }
-            last = leg.arrive
-        }
-    }.filter { it.second > Duration.ZERO }
-    Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).clearAndSetSemantics {}) {
-        for ((color, time) in parts) {
-            // A stay of a night or more would squeeze the travel out of view.
-            Box(Modifier.weight(minOf(time.toMinutes(), 600).toFloat()).fillMaxHeight().background(color))
         }
     }
 }

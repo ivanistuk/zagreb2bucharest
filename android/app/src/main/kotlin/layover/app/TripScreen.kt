@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -44,13 +43,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Duration
@@ -70,7 +68,6 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
     val others = othersOf(model, open)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val context = LocalContext.current
-    val links = LocalUriHandler.current
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     Scaffold(snackbarHost = { SnackbarHost(messages) }, topBar = {
@@ -96,21 +93,15 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
         ) {
             Column {
                 if (open.from != null) Text(route, style = MaterialTheme.typography.titleMedium)
-                Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Text(trip.priceText(club), style = MaterialTheme.typography.displaySmall)
                 Text("${trip.people()}, ${trip.timeText()}", style = MaterialTheme.typography.titleMedium)
-                if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", color = muted)
+                if (trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodyMedium, color = muted)
             }
             val news = listOfNotNull(open.from?.missing?.let { "${it.missingText()}. The price is from before." }, (saved ?: open.from)?.difference(trip, club))
-            news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
+            news.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
             if (saved != null && !saved.hasLeft(Instant.now())) WatchSwitch(saved.watched, messages, model::watch)
-            trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
-            trip.legs.forEachIndexed { i, leg ->
-                if (i > 0) trip.pauseBefore(i)?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
-                trip.lodging(i)?.let { link ->
-                    FilledTonalButton(onClick = { link.open(links::openUri) }, Modifier.padding(start = 16.dp)) { Text("Open ${link.site}") }
-                }
-                if (leg.mode == Mode.TRANSFER) TransferRow(leg) else LegCard(leg, trip.adults, club)
-            }
+            trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
+            Journey(trip, club)
             trip.ticketsText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
             Text(trip.priceNote(open.checked), style = MaterialTheme.typography.bodyMedium, color = muted)
             if (others.isNotEmpty()) Others(trip, others, club) { model.open(it, open.checked) }
@@ -217,77 +208,108 @@ private fun Context.share(title: String, text: String) {
     startActivity(Intent.createChooser(message, null))
 }
 
+/** The whole trip along one line, from door to door. */
 @Composable
-private fun TransferRow(leg: Leg) {
-    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(painterResource(if (leg.byTaxi) R.drawable.ic_taxi else if (leg.fare > 0) R.drawable.ic_bus else R.drawable.ic_walk), contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(leg.transferText(), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun LegCard(leg: Leg, adults: Int, club: Boolean) {
+private fun Journey(trip: Trip, club: Boolean) {
     val colors = LocalRouteColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val links = LocalUriHandler.current
-    val flight = leg.mode == Mode.FLIGHT
-    val train = leg.mode == Mode.TRAIN
-    val discount = if (club) WizzClub.discount(leg, adults) else 0.0
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val (icon, name) = when (leg.mode) {
-                    Mode.TRAIN -> R.drawable.ic_train to "Train"
-                    Mode.FLIGHT -> R.drawable.ic_flight to "Flight"
-                    else -> R.drawable.ic_bus to "Bus"
+    val dots = Track(colors.pause, dotted = true)
+    // Every day is named once, where it begins.
+    val stops = trip.legs.flatMap { leg -> if (leg.mode == Mode.TRANSFER) emptyList() else leg.hops().flatMap { listOf(it.first, it.second) } }
+    val (first, last) = trip.legs.first() to trip.legs.last()
+    val start = Stop(first.depart, first.from).takeIf { first.mode == Mode.TRANSFER }
+    val end = Stop(last.arrive, last.to).takeIf { last.mode == Mode.TRANSFER }
+    val all = listOfNotNull(start) + stops + listOfNotNull(end)
+    val days = all.filterIndexed { i, stop -> i == 0 || stop.time.toLocalDate() != all[i - 1].time.toLocalDate() }.toSet()
+    Column {
+        start?.let { StopRow(it, it in days, null, dots, muted) }
+        trip.legs.forEachIndexed { i, leg ->
+            if (i > 0) trip.pauseBefore(i)?.let { pause ->
+                val lodging = trip.lodging(i)
+                JourneyRow(dots, dots, icon = R.drawable.ic_moon.takeIf { lodging != null }, tint = MaterialTheme.colorScheme.onSurface) {
+                    if (lodging == null) Text(pause, style = MaterialTheme.typography.bodyMedium, color = muted)
+                    else {
+                        Text(pause, style = MaterialTheme.typography.titleMedium)
+                        FilledTonalButton(onClick = { lodging.open(links::openUri) }, Modifier.padding(top = 4.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Open ${lodging.site}") }
+                    }
                 }
-                Icon(painterResource(icon), contentDescription = name, tint = colors.of(leg.mode))
-                Text(leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
             }
-            val hops = leg.hops()
-            hops.forEachIndexed { i, (start, end) ->
-                if (i > 0) Text("Change here: ${Duration.between(hops[i - 1].second.time, start.time).short()}", style = MaterialTheme.typography.bodyMedium, color = muted)
-                StopRow(start)
-                StopRow(end)
+            if (leg.mode == Mode.TRANSFER) {
+                val icon = if (leg.byTaxi) R.drawable.ic_taxi else if (leg.fare > 0) R.drawable.ic_bus else R.drawable.ic_walk
+                JourneyRow(dots, dots, icon = icon, tint = muted) { Text(leg.transferText(), style = MaterialTheme.typography.bodyMedium) }
+            } else {
+                val color = colors.of(leg.mode)
+                val line = Track(color)
+                val hops = leg.hops()
+                hops.forEachIndexed { j, (from, to) ->
+                    if (j > 0) JourneyRow(dots, dots) {
+                        Text("Change here: ${Duration.between(hops[j - 1].second.time, from.time).short()}", style = MaterialTheme.typography.bodyMedium, color = muted)
+                    }
+                    StopRow(from, from in days, dots.takeIf { i > 0 || j > 0 }, line, color)
+                    // Everything about the ticket is next to its first ride or flight.
+                    if (j == 0) Ticket(leg, line, trip.adults, club) else JourneyRow(line, line) { Text(Duration.between(from.time, to.time).short(), style = MaterialTheme.typography.bodyMedium, color = muted) }
+                    StopRow(to, to in days, line, dots.takeIf { i < trip.legs.lastIndex || j < hops.lastIndex }, color)
+                }
             }
-            val facts = listOfNotNull(
-                leg.duration.short(),
-                leg.changesText().takeIf { leg.changes > 0 && !flight },
-                (if (adults == 1) "cabin bag included" else "cabin bag included for each").takeIf { leg.cabinBag },
-                "${euros(discount)} club discount taken off".takeIf { discount > 0 },
-            )
-            Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = muted)
-            leg.ticketPrices(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            if (train) Text(
+        }
+        end?.let { StopRow(it, it in days, dots, null, muted) }
+    }
+}
+
+/** What you ride, what it costs and where to buy it. */
+@Composable
+private fun Ticket(leg: Leg, line: Track, adults: Int, club: Boolean) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val care = MaterialTheme.colorScheme.tertiary
+    val links = LocalUriHandler.current
+    val flight = leg.mode == Mode.FLIGHT
+    val discount = if (club) WizzClub.discount(leg, adults) else 0.0
+    val (icon, name) = when (leg.mode) {
+        Mode.TRAIN -> R.drawable.ic_train to "Train"
+        Mode.FLIGHT -> R.drawable.ic_flight to "Flight"
+        else -> R.drawable.ic_bus to "Bus"
+    }
+    JourneyRow(line, line, icon = icon, iconText = name, tint = line.color) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
+        }
+        val facts = listOfNotNull(
+            leg.duration.short(),
+            leg.changesText().takeIf { leg.changes > 0 && !flight },
+            (if (adults == 1) "cabin bag included" else "cabin bag included for each").takeIf { leg.cabinBag },
+            "${euros(discount)} club discount taken off".takeIf { discount > 0 },
+        )
+        Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = muted)
+        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            leg.ticketPrices(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (leg.mode == Mode.TRAIN) Text(
                 listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodySmall, color = care,
             )
-            leg.discountNote(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
-            leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
-            leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
+            leg.discountNote(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
+            leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
+            leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (link in leg.links(adults)) {
-                    if (link.best) FilledTonalButton(onClick = { link.open(links::openUri) }) { Text("Open ${link.site}") }
-                    else OutlinedButton(onClick = { link.open(links::openUri) }) { Text("Open ${link.site}") }
+                    val padding = PaddingValues(horizontal = 14.dp)
+                    if (link.best) FilledTonalButton(onClick = { link.open(links::openUri) }, contentPadding = padding) { Text("Open ${link.site}") }
+                    else OutlinedButton(onClick = { link.open(links::openUri) }, contentPadding = padding) { Text("Open ${link.site}") }
                 }
             }
         }
     }
 }
 
+/** A place on the line with its time, and with the day where that begins. */
 @Composable
-private fun StopRow(stop: Stop) {
-    val day = @Composable { Text(stop.time.day(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    // With large text, the day next to the place leaves too little room for a long name.
-    val large = LocalDensity.current.fontScale >= 1.5f
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stop.time.time(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-        Column(Modifier.weight(1f)) {
-            Text(stop.place, style = MaterialTheme.typography.bodyLarge)
-            if (large) day()
+private fun StopRow(stop: Stop, newDay: Boolean, before: Track?, after: Track?, color: Color) {
+    JourneyRow(before, after, stop.time.time(), color) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stop.place, Modifier.alignByBaseline(), style = MaterialTheme.typography.titleMedium)
+            if (newDay) Text(stop.time.day(), Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!large) day()
     }
 }
 

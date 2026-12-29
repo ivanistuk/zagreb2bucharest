@@ -130,6 +130,20 @@ class FormatTest {
     }
 
     @Test
+    fun `the route line joins all the time between rides and marks the night`() {
+        val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
+        val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)
+        val fly = flight(hop("Ryanair", "BUD", "BGY", at(2, 18), at(2, 19)), hop("Ryanair", "BGY", "OTP", at(2, 21), at(2, 23)))
+        val leave = Leg(Mode.TRANSFER, "OTP", "Bucharest", at(2, 23, 30), at(3, 0), 1.0)
+        fun parts(nights: Int) = Trip(listOf(bus, move, fly, leave), 1, listOf(Stay("Budapest", nights, Duration.ofHours(27)))).parts().map { Triple(it.mode, it.time.toHours(), it.night) }
+        val line = listOf(Triple(Mode.BUS, 5L, false), Triple(null, 30L, true), Triple(Mode.FLIGHT, 1L, false), Triple(null, 2L, false), Triple(Mode.FLIGHT, 2L, false), Triple(null, 1L, false))
+        assertEquals(line, parts(nights = 1))
+        assertEquals(line.map { it.copy(third = false) }, parts(nights = 0))
+        // A bus all the way has nothing in between.
+        assertEquals(listOf(Mode.BUS), Trip(listOf(bus), 1).parts().map { it.mode })
+    }
+
+    @Test
     fun `a change of airport is a warning too`() {
         val leg = flight(hop("Wizz Air", "ZAG", "BGY", at(1, 8), at(1, 9)), hop("Wizz Air", "MXP", "OTP", at(1, 15), at(1, 18)))
         assertEquals("You land at BGY but leave from MXP, a different airport.", leg.warnings().first())

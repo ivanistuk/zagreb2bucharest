@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -38,11 +40,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,9 +106,8 @@ fun SearchScreen(model: LayoverViewModel) {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        PlaceRow("From", form.from) { picking = Picking.FROM }
-                        HorizontalDivider(Modifier.padding(start = 16.dp))
-                        PlaceRow("To", form.to) { picking = Picking.TO }
+                        PlaceRow("From", form.from, start = true) { picking = Picking.FROM }
+                        PlaceRow("To", form.to, start = false) { picking = Picking.TO }
                     }
                     IconButton(onClick = { model.edit { copy(from = to, to = from) } }, Modifier.padding(horizontal = 8.dp)) {
                         Icon(painterResource(R.drawable.ic_swap), contentDescription = "Swap from and to")
@@ -123,29 +122,20 @@ fun SearchScreen(model: LayoverViewModel) {
             }
 
             Panel {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(16.dp)) {
                     SliderHeader("Nights on the way", nightsLabel(form.minNights, form.maxNights))
-                    RangeSlider(
-                        value = form.minNights.toFloat()..form.maxNights.toFloat(),
-                        onValueChange = { r -> model.edit { copy(minNights = r.start.roundToInt(), maxNights = r.endInclusive.roundToInt()) } },
-                        valueRange = 0f..5f, steps = 4, colors = sliderColors(),
-                        modifier = Modifier.semantics { contentDescription = "Nights on the way" },
+                    RouteRangeSlider(
+                        form.minNights.toFloat(), form.maxNights.toFloat(),
+                        { low, high -> model.edit { copy(minNights = low.roundToInt(), maxNights = high.roundToInt()) } }, 0f..5f, 4, "Nights on the way",
                     )
                     val ride = if (model.hasTrains && form.trains) "Longest bus or train ride" else "Longest bus ride"
                     SliderHeader(ride, hoursLabel(form.maxRideHours))
-                    Slider(
-                        value = form.maxRideHours,
-                        onValueChange = { v -> model.edit { copy(maxRideHours = (v * 2).roundToInt() / 2f) } },
-                        valueRange = 1f..12f, steps = 21, colors = sliderColors(),
-                        modifier = Modifier.semantics { contentDescription = ride },
-                    )
+                    RouteSlider(form.maxRideHours, { v -> model.edit { copy(maxRideHours = (v * 2).roundToInt() / 2f) } }, 1f..12f, 21, ride)
                     val airport = model.settings.airportMinutes
                     SliderHeader("At the airport before a flight", Duration.ofMinutes(airport.toLong()).short())
-                    Slider(
-                        value = airport.toFloat(),
-                        onValueChange = { v -> model.change { copy(airportMinutes = (v / 15).roundToInt() * 15) } },
-                        valueRange = 60f..180f, steps = 7, colors = sliderColors(),
-                        modifier = Modifier.semantics { contentDescription = "At the airport before a flight" },
+                    RouteSlider(
+                        airport.toFloat(), { v -> model.change { copy(airportMinutes = (v / 15).roundToInt() * 15) } }, 60f..180f, 7,
+                        "At the airport before a flight",
                     )
                     Text(
                         "Changing between separate flights takes 45 min more, in case the first one is late. Much better trips with less time are listed separately.",
@@ -259,11 +249,11 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, onClick:
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(saved.route, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (watched) Icon(painterResource(R.drawable.ic_bell), contentDescription = "You get a message when the price changes", Modifier.size(18.dp), tint = muted)
-            if (saved.missing == null) Text(trip.priceText(club), style = MaterialTheme.typography.titleMedium)
+            if (saved.missing == null) Text(trip.priceText(club), style = MaterialTheme.typography.titleLarge)
         }
-        Text("${trip.depart.dayAndTime()}$NBSP– ${trip.arrivalLabel()}", style = MaterialTheme.typography.bodyMedium)
-        Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
-        saved.news(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+        Column(Modifier.padding(vertical = 6.dp)) { Times(trip) }
+        Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
+        saved.news(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
     }
 }
 
@@ -291,9 +281,25 @@ fun Panel(content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { content() }
 }
 
+/** One end of the route, with its half of the line between the two. */
 @Composable
-private fun PlaceRow(label: String, place: Place?, onClick: () -> Unit) =
-    Field(label, place?.name ?: "Choose a city", place?.let { country(it.country) }, onClick)
+private fun PlaceRow(label: String, place: Place?, start: Boolean, onClick: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val color = MaterialTheme.colorScheme.onSurface
+    val dots = LocalRouteColors.current.pause
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).routeEnd(start, color, dots, MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(start = 52.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        Column {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = muted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(place?.name ?: "Choose a city", Modifier.alignByBaseline(), style = MaterialTheme.typography.titleLarge)
+                if (place != null) Text(country(place.country), Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyMedium, color = muted)
+            }
+        }
+    }
+}
 
 @Composable
 private fun Field(label: String?, value: String, detail: String?, onClick: () -> Unit) {
@@ -361,7 +367,7 @@ private fun CityScreen(label: String, find: suspend (String) -> List<City>, onCl
     Scaffold(topBar = { BackBar(label, onClose) }) { insets ->
         Column(Modifier.padding(insets).consumeWindowInsets(insets).imePadding().padding(horizontal = 20.dp)) {
             OutlinedTextField(
-                text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("City") }, singleLine = true,
+                text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("City") }, singleLine = true, shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false),
             )
             message?.let { Text(it, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }

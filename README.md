@@ -211,3 +211,4 @@ The code is under the [MIT licence](LICENSE). That doesn't cover the data that t
 - Airports: [OurAirports](https://ourairports.com/data/) (public domain), with some cities renamed.
 - Extra cities: [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), with some names changed.
 - Icons: Google's Material icons (Apache License 2.0).
+- Typeface: [Barlow](https://github.com/jpt/barlow) by The Barlow Project Authors ([SIL Open Font License](android/app/barlow-license.txt)).

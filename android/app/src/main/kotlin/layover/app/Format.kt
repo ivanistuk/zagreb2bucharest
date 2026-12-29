@@ -213,7 +213,7 @@ fun Trip.tightText(): String? {
 }
 
 /** The stay of one or more nights before leg [i], if there's one. It's spent in the city, so not right before or after a flight. */
-private fun Trip.nightsBefore(i: Int): Stay? {
+internal fun Trip.nightsBefore(i: Int): Stay? {
     if (i == 0 || legs[i - 1].mode == Mode.FLIGHT || legs[i].mode == Mode.FLIGHT) return null
     return stays.getOrNull(legs.take(i).count { it.mode != Mode.TRANSFER } - 1)?.takeIf { it.nights > 0 }
 }
