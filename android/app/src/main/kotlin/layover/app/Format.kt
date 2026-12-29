@@ -274,18 +274,11 @@ fun Leg.warnings(): List<String> = if (mode != Mode.FLIGHT) emptyList() else seg
     )
 }.flatten()
 
-/** "ZAG–BGY" */
-fun Leg.airports(): String = "$from–$to"
-
-/** "ZAG–BGY €44.88, BGY–OTP €47.98", or null when there's only one ticket. */
-fun Leg.ticketPrices(club: Boolean, adults: Int): String? =
-    tickets.takeIf { it.isNotEmpty() }?.joinToString(", ") { "${it.airports()}$NBSP${cents(it.price(adults, club))}" }
-
-/** Kiwi's price for flights that are cheaper one by one. */
-fun Leg.togetherText(): String? =
+/** What Kiwi's price for flights that are cheaper one by one is good for. */
+fun Leg.togetherText(club: Boolean, adults: Int): String? =
     together?.let {
-        "In one booking on Kiwi, they cost ${cents(it.fare)}. That can include Kiwi's Connection Protection, which helps if a late or cancelled flight " +
-            "makes you miss the next one. Kiwi's page says whether it's included."
+        "${cents(it.fare - price(adults, club))} more than the two tickets above. It can include Kiwi's Connection Protection, which helps if a late or " +
+            "cancelled flight makes you miss the next one. Kiwi's page says whether it's included."
     }
 
 /** "2 flight tickets, or €147 with one Kiwi booking", or null when the flights aren't booked one by one. */
@@ -310,12 +303,15 @@ fun Leg.discountNote(club: Boolean, adults: Int): String? =
 fun Leg.wizzUrl(adults: Int): String =
     "https://www.wizzair.com/en-gb/booking/select-flight/$from/$to/${depart.toLocalDate()}/null/$adults/0/0/null"
 
-/** "Ryanair + Wizz Air FR2749 + W43100" */
+/** "Ryanair FR2749", or "Ryanair + Wizz Air FR2749 + W43100" for two flights in one booking */
 fun Leg.title(): String =
     if (mode == Mode.TRAIN) number.ifEmpty { "Train" } else listOf(carrier, number).filter { it.isNotEmpty() }.joinToString(" ")
 
 /** The flight or train itself, if the leg has a change. */
 fun Segment.title(mode: Mode): String = if (mode == Mode.FLIGHT) "$carrier $number".trim() else number
+
+/** "cabin bag included for each", or null when the price is without one. */
+fun Leg.bagText(adults: Int): String? = if (!cabinBag) null else if (adults == 1) "cabin bag included" else "cabin bag included for each"
 
 fun Leg.priceText(club: Boolean, adults: Int): String = if (mode == Mode.TRAIN && tariff == null) "about ${euros(fare)}" else cents(price(adults, club))
 
@@ -333,11 +329,8 @@ fun Leg.hops(): List<Pair<Stop, Stop>> = segments.map { s ->
  */
 data class BookingLink(val site: String, val url: String, val best: Boolean = true, val appUrl: String? = null)
 
+/** Where to book a leg. One that's booked flight by flight has no page of its own, but each of its tickets does. */
 fun Leg.links(adults: Int): List<BookingLink> = buildList {
-    for (ticket in tickets) {
-        add(if (ticket.isWizz) BookingLink("Wizz Air for ${ticket.airports()}", ticket.wizzUrl(adults)) else BookingLink("${ticket.site()} for ${ticket.airports()}", ticket.url, appUrl = ticket.appUrl(adults)))
-    }
-    together?.let { add(BookingLink("Kiwi for both", it.url, best = false)) }
     if (isWizz) add(BookingLink("Wizz Air", wizzUrl(adults)))
     if (url.isNotEmpty()) add(BookingLink(site(), url, best = !isWizz, appUrl = appUrl(adults)))
 }
@@ -376,11 +369,11 @@ private fun Leg.site(): String = when {
 fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?, zone: ZoneId = ZoneId.systemDefault()): String {
     var day = depart.toLocalDate()
     fun ZonedDateTime.label() = if (toLocalDate() == day) time() else dayAndTime().also { day = toLocalDate() }
-    val parts = legs.map { leg ->
+    val parts = legs.flatMap { it.tickets.ifEmpty { listOf(it) } }.map { leg ->
         if (leg.mode == Mode.TRANSFER) return@map "${leg.depart.label()} ${leg.transferText()}"
         val stops = leg.hops().flatMap { listOf(it.first, it.second) }.map { "${it.time.label()} ${it.place}" }
         val links = leg.links(adults).filter { it.best }.map { "${it.site}: ${it.url}" }
-        (listOf("${leg.title()}, ${leg.priceText(club, adults)}") + stops + listOfNotNull(leg.ticketPrices(club, adults)) + links).joinToString("\n")
+        (listOf("${leg.title()}, ${leg.priceText(club, adults)}") + stops + links).joinToString("\n")
     }
     val head = listOfNotNull(
         "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",

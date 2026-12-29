@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -229,13 +231,22 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
                     for (j in if (leg.mode == Mode.FLIGHT) chapter.flight..chapter.flight else hops.indices) {
                         val (from, to) = hops[j]
                         Place(from, from in days, big = j == 0 || goesOn)
-                        // Everything about the ticket is next to its first ride or flight.
-                        if (j == 0) Ticket(leg, trip.adults, club, now) else Ride(leg.mode, leg.segments[j])
+                        when {
+                            leg.tickets.isNotEmpty() -> Ticket(leg.tickets[j], trip.adults, club, now)
+                            leg.mode == Mode.FLIGHT && hops.size > 1 -> Ride(leg.mode, leg.segments[j], "price for both flights below")
+                            // A bus or train with a change is one ticket, which is next to the first ride.
+                            j == 0 -> Ticket(leg, trip.adults, club, now)
+                            else -> Ride(leg.mode, leg.segments[j])
+                        }
                         Place(to, to in days, big = i == trip.legs.lastIndex && j == hops.lastIndex)
-                        if (j < hops.lastIndex) note("Change here: ${Duration.between(to.time, hops[j + 1].first.time).short()}")
+                        if (j < hops.lastIndex) {
+                            note("Change here: ${Duration.between(to.time, hops[j + 1].first.time).short()}")
+                            leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+                        }
                     }
                 }
                 if (chapter.last == trip.legs.lastIndex) end?.let { Place(it, it in days, big = true) }
+                if (chapter.flight > 0) BothFlights(trip.legs[chapter.first], trip.adults, club, now)
             }
         }
     }
@@ -279,14 +290,50 @@ private val Mode.icon get() = when (this) {
     else -> R.drawable.ic_bus
 }
 
-/** A ride or flight after a change, on a ticket that was already shown. */
+/** A ride or flight on a ticket that's shown elsewhere. The [note] can say where. */
 @Composable
-private fun Ride(mode: Mode, ride: Segment) {
+private fun Ride(mode: Mode, ride: Segment, note: String? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(painterResource(mode.icon), contentDescription = null, Modifier.padding(top = 1.dp).size(20.dp))
         Column {
             ride.title(mode).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-            Text(Duration.between(ride.depart, ride.arrive).short(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                listOfNotNull(Duration.between(ride.depart, ride.arrive).short(), note).joinToString(", "),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** What two flights cost in one booking and where to buy it, if that's how they are sold or at least another way to get them. */
+@Composable
+private fun BothFlights(leg: Leg, adults: Int, club: Boolean, now: Instant) {
+    val ahead = leg.depart.toInstant() > now
+    val other = leg.together
+    if (leg.tickets.isNotEmpty() && (other == null || !ahead)) return
+    Box(Modifier.padding(top = 8.dp)) {
+        Panel {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (other != null) "Or both in one booking" else "Both flights in one booking", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(if (other != null) cents(other.fare) else leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
+                }
+                listOfNotNull(leg.togetherText(club, adults), leg.bagText(adults)?.replaceFirstChar { it.uppercase() }).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (ahead) Links(if (other != null) listOf(BookingLink("Kiwi", other.url, best = false)) else leg.links(adults))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Links(links: List<BookingLink>) {
+    val uris = LocalUriHandler.current
+    val padding = PaddingValues(horizontal = 18.dp)
+    val outlined = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (link in links) {
+            if (link.best) FilledTonalButton(onClick = { link.open(uris::openUri) }, contentPadding = padding) { Text("Open ${link.site}") }
+            else OutlinedButton(onClick = { link.open(uris::openUri) }, colors = outlined, contentPadding = padding) { Text("Open ${link.site}") }
         }
     }
 }
@@ -296,7 +343,6 @@ private fun Ride(mode: Mode, ride: Segment) {
 private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val care = MaterialTheme.colorScheme.tertiary
-    val links = LocalUriHandler.current
     val flight = leg.mode == Mode.FLIGHT
     val discount = if (club) WizzClub.discount(leg, adults) else 0.0
     val name = when (leg.mode) {
@@ -314,26 +360,17 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
             val facts = listOfNotNull(
                 leg.duration.short(),
                 leg.changesText().takeIf { leg.changes > 0 && !flight },
-                (if (adults == 1) "cabin bag included" else "cabin bag included for each").takeIf { leg.cabinBag },
+                leg.bagText(adults),
                 "${euros(discount)} club discount taken off".takeIf { discount > 0 },
             )
             Text(facts.joinToString(", "), Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted)
         }
-        leg.ticketPrices(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (leg.mode == Mode.TRAIN) Text(
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
             style = MaterialTheme.typography.bodySmall, color = care,
         )
         leg.discountNote(club, adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
-        leg.warnings().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
-        leg.togetherText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
-        if (leg.depart.toInstant() > now) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (link in leg.links(adults)) {
-                val padding = PaddingValues(horizontal = 18.dp)
-                if (link.best) FilledTonalButton(onClick = { link.open(links::openUri) }, contentPadding = padding) { Text("Open ${link.site}") }
-                else OutlinedButton(onClick = { link.open(links::openUri) }, contentPadding = padding) { Text("Open ${link.site}") }
-            }
-        }
+        if (leg.depart.toInstant() > now) Links(leg.links(adults))
     }
 }
 

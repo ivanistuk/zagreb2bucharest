@@ -153,17 +153,18 @@ class FormatTest {
         val move = Leg(Mode.TRANSFER, "Zagreb", "ZAG", at(1, 8), at(1, 9), 14.4)
         val trip = Trip(listOf(move, both), 2)
         assertEquals("€107" to "2 flight tickets, or €147 with Kiwi", trip.priceText(true) to trip.bookingText(true))
-        assertEquals("ZAG–BGY €44.88, BGY–OTP €47.98", both.ticketPrices(true, 2)?.plain())
-        assertTrue("they cost €133.00" in both.togetherText()!!)
+        assertEquals(listOf("€44.88", "€47.98"), both.tickets.map { it.priceText(true, 2) })
+        assertTrue(both.togetherText(true, 2)!!.startsWith("€40.14 more than the two tickets above."))
         // Kiwi includes its protection in some bookings, so it isn't always extra.
-        assertTrue("Kiwi's page says whether it's included" in both.togetherText()!!)
+        assertTrue("Kiwi's page says whether it's included" in both.togetherText(true, 2)!!)
         assertTrue("you pay for a new one yourself" in both.warnings().single())
         assertEquals("2 flight tickets", Trip(listOf(move, both.copy(together = null)), 2).bookingText(true))
         // Only Wizz Air's own price has the club discount, not Kiwi's.
         val wizz = both.copy(tickets = listOf(tickets[0], ticket("BGY", "OTP", at(1, 16), at(1, 19), 64.0, "Wizz Air")), fare = 108.88)
         assertEquals("€103" to "2 flight tickets, or €147 with Kiwi", Trip(listOf(move, wizz), 2).let { it.priceText(true) to it.bookingText(true) })
+        assertTrue(wizz.togetherText(true, 2)!!.startsWith("€44.12 more"))
         val direct = Trip(listOf(move, VIA_BERGAMO), 2)
-        assertEquals(listOf(null, null, null), listOf(direct.bookingText(true), VIA_BERGAMO.ticketPrices(true, 2), VIA_BERGAMO.togetherText()))
+        assertEquals(listOf(null, null), listOf(direct.bookingText(true), VIA_BERGAMO.togetherText(true, 2)))
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 4), at(1, 7), 17.0)
         assertTrue(Trip(listOf(bus, both), 2).ticketsText()!!.startsWith("The bus and the two flights are"))
     }
@@ -410,8 +411,7 @@ class FormatTest {
         fun links(leg: Leg) = leg.links(2).map { it.site to it.best }
         assertEquals(listOf("Wizz Air" to true, "Kiwi" to false), links(TO_BANEASA.copy(url = "https://www.kiwi.com/x")))
         assertEquals(listOf("Ryanair" to true), links(flight(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9))).copy(url = "https://www.ryanair.com/x")))
-        val tickets = listOf(flight(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9))).copy(url = "https://www.ryanair.com/x"), TO_BANEASA)
-        assertEquals(listOf("Ryanair for ZAG–BGY" to true, "Wizz Air for BUD–BBU" to true, "Kiwi for both" to false), links(VIA_BERGAMO.copy(tickets = tickets, together = Offer(133.0, "kiwi"))))
+        assertEquals(listOf("Kiwi" to true), links(VIA_BERGAMO.copy(url = "https://www.kiwi.com/x")))
         assertEquals(emptyList(), links(VIA_BERGAMO))
     }
 
@@ -424,7 +424,6 @@ class FormatTest {
         }
         assertEquals(listOf(app), opened(flight, installed = true))
         assertEquals(listOf("https://www.ryanair.com/x"), opened(flight, installed = false))
-        assertEquals(listOf(app), opened(VIA_BERGAMO.copy(tickets = listOf(flight, TO_BANEASA)), installed = true))
         assertEquals(listOf("https://www.kiwi.com/x"), opened(flight.copy(url = "https://www.kiwi.com/x"), installed = true))
         assertTrue("ryanair-app" !in Trip(listOf(flight), 2).shareText("Zagreb → Bergamo", false, null))
     }
@@ -460,6 +459,31 @@ class FormatTest {
             Prices checked on Mon 1 Feb. They can change until you book.
         """.trimIndent(), trip.shareText("Zagreb → Bucharest", true, checked, ZoneId.of("Europe/Zagreb")))
         assertTrue(trip.shareText("Zagreb → Bucharest", false, null).endsWith("\n\nPrices can change until you book."))
+    }
+
+    @Test
+    fun `flights booked one by one are shared one by one`() {
+        val tickets = listOf(
+            flight(hop("Ryanair", "ZAG", "BGY", at(1, 11), at(1, 12))).copy(fare = 43.5, number = "FR6000", url = "https://www.ryanair.com/a"),
+            flight(hop("Ryanair", "BGY", "OTP", at(1, 16), at(1, 19))).copy(fare = 61.98, number = "FR2287", url = "https://www.ryanair.com/b"),
+        )
+        val both = flight(*tickets.map { it.segments.single() }.toTypedArray()).copy(fare = 105.48, number = "FR6000 + FR2287", tickets = tickets, together = Offer(146.0, "kiwi"))
+        assertEquals("""
+            Zagreb → Bucharest, Mon 1 Feb
+            €105 for 2 adults, 8 h door to door
+
+            Ryanair FR6000, €43.50
+            11:00 ZAG (ZAG)
+            12:00 Milan Bergamo (BGY)
+            Ryanair: https://www.ryanair.com/a
+
+            Ryanair FR2287, €61.98
+            16:00 Milan Bergamo (BGY)
+            19:00 Bucharest Otopeni (OTP)
+            Ryanair: https://www.ryanair.com/b
+
+            Prices can change until you book.
+        """.trimIndent(), Trip(listOf(both), 2).shareText("Zagreb → Bucharest", false, null))
     }
 
     @Test
