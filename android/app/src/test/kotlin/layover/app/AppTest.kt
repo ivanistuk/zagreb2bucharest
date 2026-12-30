@@ -461,6 +461,28 @@ class FormatTest {
     }
 
     @Test
+    fun `flights that only Kiwi has a price for can be compared on Google Flights`() {
+        fun leg(vararg hops: Segment) = flight(*hops).copy(url = "https://kiwi.com/u/x")
+        val first = hop("Air Serbia", "ZAG", "BEG", at(1, 9), at(1, 10))
+        val connection = leg(first, hop("Tarom", "BEG", "OTP", at(1, 13), at(1, 15)))
+        assertEquals(listOf("Kiwi" to true, "Google Flights" to false), connection.links(2).map { it.site to it.best })
+        assertEquals(
+            "https://www.google.com/travel/flights?q=Flights+from+ZAG+to+OTP+on+2027-02-01+one+way+for+2+adults&curr=EUR&hl=en",
+            connection.links(2).last().url,
+        )
+        assertTrue("+for+1+adult&" in connection.links(1).last().url)
+        assertTrue("google" !in Trip(listOf(connection), 2).shareText("Zagreb → Bucharest", false, null))
+        fun compared(leg: Leg) = (leg.compareNote() != null).also { assertEquals(it, leg.links(2).any { link -> link.site == "Google Flights" }) }
+        assertTrue(compared(connection))
+        assertTrue(compared(leg(hop("easyJet", "ZAG", "LGW", at(1, 9), at(1, 11)))))
+        // No airline sells these together, and Ryanair and Wizz Air show their own prices.
+        assertFalse(compared(leg(first, hop("Ryanair", "BEG", "OTP", at(1, 13), at(1, 15)))))
+        assertFalse(compared(leg(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9)))))
+        assertFalse(compared(TO_BANEASA.copy(url = "https://kiwi.com/u/x")))
+        assertFalse(compared(connection.copy(url = "")))
+    }
+
+    @Test
     fun `a Ryanair flight opens in Ryanair's app, or on its website without the app`() {
         val flight = flight(hop("Ryanair", "ZAG", "BGY", at(1, 8), at(1, 9))).copy(url = "https://www.ryanair.com/x")
         val app = "ryanair-app://search/oneway?departure=ZAG:arrival=BGY:departureDate=2027-02-01:paxNum=2-0-0-0"

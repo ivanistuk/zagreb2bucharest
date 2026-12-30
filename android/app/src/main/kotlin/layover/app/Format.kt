@@ -349,6 +349,9 @@ fun Trip.discountText(club: Boolean): String? =
 fun Leg.guessNote(): String? =
     if (fromKiwi) "Kiwi asks ${euros(fare)}, usually about ${((KIWI_FEE - 1) * 100).roundToInt()}% more. Wizz Air's site shows the exact price." else null
 
+/** Why there's a link to Google Flights, or null when there's none. */
+fun Leg.compareNote(): String? = if (onGoogle) "The airline itself is often cheaper than Kiwi. Google Flights shows its price." else null
+
 /** "Only 2 seats left at this price" */
 fun Seats.text(): String = "Only ${if (left == 1) "1 seat" else "$left seats"} left at this price"
 
@@ -402,6 +405,20 @@ data class BookingLink(val site: String, val url: String, val best: Boolean = tr
 fun Leg.links(adults: Int): List<BookingLink> = buildList {
     if (isWizz) add(BookingLink("Wizz Air", wizzUrl(adults)))
     if (url.isNotEmpty()) add(BookingLink(site(), url, best = !isWizz, appUrl = appUrl(adults)))
+    if (onGoogle) add(BookingLink("Google Flights", googleUrl(adults), best = false))
+}
+
+/**
+ * Whether Google Flights is worth a look: only Kiwi's price is known, and an airline could sell all of it on one ticket.
+ * Ryanair and Wizz Air have links of their own.
+ */
+private val Leg.onGoogle: Boolean
+    get() = mode == Mode.FLIGHT && url.isNotEmpty() && site() == "Kiwi" && !isWizz && (changes == 0 && !carrier.startsWith("Ryanair") || segments.none { it.soldAlone })
+
+/** All flights of that day on Google Flights, which takes a search in words. */
+private fun Leg.googleUrl(adults: Int): String {
+    val words = "Flights from $from to $to on ${depart.toLocalDate()} one way for ${if (adults == 1) "1 adult" else "$adults adults"}"
+    return "https://www.google.com/travel/flights?q=${URLEncoder.encode(words, "UTF-8")}&curr=EUR&hl=en"
 }
 
 /** Where to look for a bed for the nights before leg [i], or null if there are none. Booking.com's app takes links to its website. */

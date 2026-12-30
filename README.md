@@ -78,6 +78,11 @@ flight, so usually 2 h 15 min, and 30 minutes more in the UK for passport contro
 new one yourself. Kiwi's price can include its Connection Protection, which helps then: both bookings opened in December
 2026 had it, but Kiwi's terms only promise it for some.
 
+**Google Flights:** only Kiwi's price is known for airlines other than Ryanair and Wizz Air, and the airline itself is often cheaper. For
+two people from Zagreb to Bucharest on 8 January 2027, Kiwi asked €495 for KLM and Google Flights showed €386. It was €291 and €272 for
+Air Serbia, but €564 and €598 for Croatia Airlines with Austrian. So these flights have a second button, which opens Google Flights with
+the airports, the day and the number of adults filled in. The app's own prices stay Kiwi's.
+
 **Short changes:** if there are less than 2 hours between two flights, the list says how long and where before you open the trip.
 
 **Through the UK:** to change planes there, EU citizens need a passport and a [travel permit (ETA)](https://www.gov.uk/eta). It

@@ -371,6 +371,7 @@ private fun BothFlights(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                     SeatsLeft(seats)
                     seats.thenText(adults)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
+                if (ahead && other == null) leg.compareNote()?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 if (ahead) Links(if (other != null) listOf(BookingLink("Kiwi", other.url, best = false)) else leg.links(adults))
             }
         }
@@ -427,7 +428,10 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
             style = MaterialTheme.typography.bodySmall, color = care,
         )
         leg.guessNote()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
-        if (leg.depart.toInstant() > now) Links(leg.links(adults))
+        if (leg.depart.toInstant() > now) {
+            leg.compareNote()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+            Links(leg.links(adults))
+        }
     }
 }
 
