@@ -722,6 +722,77 @@ class PlannerTest {
         assertEquals(1, trips.count { it.via == "Budapest" })
     }
 
+    /** A direct flight from home that takes two hours. */
+    private fun fromHome(day: LocalDate, hour: Int, price: Double, hours: Int = 2) =
+        single("ZAG", "OTP", day, "%02d:00".format(hour), "%02d:00".format(hour + hours), price, "Croatia Airlines")
+
+    @Test
+    fun `if the cheapest flights of a week fill a page, each day gets a page of its own`() = runTest {
+        val monday = (6..20).map { fromHome(MONDAY, it, 40.0) }
+        val asked = mutableListOf<LocalDate>()
+        fun kiwi(week: List<Leg>, fails: LocalDate? = null) = object : FlightSource by FakeFlights(emptyList()) {
+            override suspend fun withOneChange(from: List<Airport>, to: List<Airport>, q: Query) = week
+            override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int): List<Leg> {
+                if (changes == 0 || from.none { it.iata == "ZAG" } || to.none { it.iata == "OTP" }) return emptyList()
+                assertEquals(q.start, q.end)
+                asked += q.start
+                if (q.start == fails) throw SourceException("Kiwi refused the search")
+                return listOf(fromHome(q.start, 12, 200.0))
+            }
+        }
+        suspend fun result(kiwi: FlightSource, q: Query = query()) = Planner(FakeGround(emptyList()), kiwi, FakeFares()).search(q).also { r -> assertTrue(r.trips.any { it.flight.fare == 40.0 }) }
+        fun Result.days() = trips.map { it.depart.toLocalDate() }.distinct().sorted()
+        val week = (0L..6L).map { MONDAY.plusDays(it) }
+        assertEquals(week, result(kiwi(monday)).days())
+        assertEquals(week, asked.toList())
+        // Only for days a trip may leave on.
+        asked.clear()
+        assertEquals(week, result(kiwi(monday), query { copy(end = MONDAY.plusDays(20)).let { it.only(it.periods.first()) } }).days())
+        assertEquals(week, asked.toList())
+        // One day that fails leaves the others.
+        val rest = result(kiwi(monday, fails = FRIDAY))
+        assertEquals(week - FRIDAY, rest.days())
+        assertTrue(rest.incomplete && rest.notes.single().startsWith("Some flights are missing"))
+        // A page that isn't full has them all, and a longer search looks at each week closely later.
+        asked.clear()
+        result(kiwi(monday.drop(1)))
+        result(kiwi(monday), query { copy(end = MONDAY.plusDays(7)) })
+        result(kiwi(monday), query { copy(end = start) })
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `each day keeps its best flights from home`() = runTest {
+        val monday = (6..20).map { fromHome(MONDAY, it, 40.0) }
+        val friday = listOf(fromHome(FRIDAY, 8, 200.0, hours = 5), fromHome(FRIDAY, 9, 210.0, hours = 6), fromHome(FRIDAY, 10, 300.0))
+        val trips = search(emptyList(), monday + friday, q = query { copy(details = 3) }).trips
+        assertEquals(listOf(200.0, 300.0), trips.filter { it.depart.toLocalDate() == FRIDAY }.map { it.flight.fare }.sorted()) // the other one is dearer and slower
+        assertTrue(trips.count { it.depart.toLocalDate() == MONDAY } in 1..2)
+    }
+
+    @Test
+    fun `each day's best booking is priced one by one, too`() = runTest {
+        val hops = (0L..6L).flatMap { i ->
+            val day = MONDAY.plusDays(i)
+            // The days get dearer and dearer, so only the first few could be among the best of the week.
+            listOf(single("ZAG", "FMM", day, "07:40", "08:55", 40.0 + 40 * i), single("FMM", "BBU", day, "13:25", "16:35", 65.4, "Wizz Air Malta"))
+        }
+        val offers = hops.chunked(2).map { both -> booked(both).copy(fare = both.sumOf { it.fare } + 30, url = "kiwi", tickets = emptyList()) }
+        suspend fun split(q: Query) = search(emptyList(), offers + hops.filter { !it.segments.single().isRyanair }, hops.filter { it.segments.single().isRyanair }, q).trips
+            .filter { it.flight.tickets.isNotEmpty() }.map { it.depart.toLocalDate() }.distinct().size
+        assertEquals(7, split(query()))
+        assertTrue(split(query { copy(end = MONDAY.plusDays(7)) }) < 7) // each week of a longer search has its turn later
+    }
+
+    @Test
+    fun `each day keeps its best night in a city`() = runTest {
+        fun night(day: LocalDate, price: Double, via: String = "BGY") =
+            listOf(single("ZAG", via, day, "18:40", "19:55", price), single(via, "OTP", day.plusDays(1), "15:35", "17:45", 50.0))
+        val fares = night(MONDAY, 40.0) + night(FRIDAY, 70.0) + night(FRIDAY, 90.0, via = "CRL")
+        val trips = search(emptyList(), emptyList(), fares, query { copy(maxNights = 1) }).trips
+        assertEquals(mapOf(MONDAY to listOf(90.0), FRIDAY to listOf(120.0, 140.0)), trips.groupBy({ it.depart.toLocalDate() }, { it.flights.sumOf { f -> f.fare } }).mapValues { it.value.sorted() })
+    }
+
     @Test
     fun `at night it takes a taxi to an airport without a night bus`() = runTest {
         suspend fun transfers(start: String, end: String, adults: Int = 1, days: Long = 0) = search(emptyList(), listOf(

@@ -325,10 +325,10 @@ class Kiwi(private val http: Http) : FlightSource {
         )
     }
 
-    private companion object {
-        const val PAGE = 15 // the most results one search returns, cheapest first
-        const val MOST_AIRPORTS = 25 // Kiwi refuses longer lists
-        const val RYANAIR = "FR,RK,RR" // with its British and its Polish airline
+    companion object {
+        internal const val PAGE = 15 // the most results one search returns, cheapest first
+        private const val MOST_AIRPORTS = 25 // Kiwi refuses longer lists
+        private const val RYANAIR = "FR,RK,RR" // with its British and its Polish airline
     }
 }
 

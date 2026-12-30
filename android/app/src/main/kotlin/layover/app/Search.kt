@@ -33,7 +33,7 @@ fun Result.worthALook(periods: List<Period>, club: Boolean, day: LocalDate?): Li
     return some.sortedByDescending { day != null && day in it }
 }
 
-/** Each takes up to half a minute and about 20 requests to Kiwi. */
+/** Each takes about a minute and 30 to 50 requests to Kiwi. */
 const val MOST_LOOKS = 8
 
 /** What to show of the search and of the [closer] searches of single periods: everything, or only one [period]. */

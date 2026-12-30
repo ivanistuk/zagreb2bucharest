@@ -223,6 +223,12 @@ data class Query(
         get() = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }
             .filter { !weekendOnly || it.dayOfWeek.value >= 5 }.toList()
 
+    /** Days a trip may leave on. */
+    val daysToLeave: List<LocalDate> get() = days.filter { leaveBy == null || it <= leaveBy }
+
+    /** Whether to look at each day alone. A longer search has too many of them, but a closer one of each week follows it. */
+    val dayByDay: Boolean get() = daysToLeave.size in 2..7
+
     /** The least time between two flights that are booked one by one, for a change at this [airport]. */
     fun changeMinutes(airport: String): Long = shortestChange ?: timeToChange(airportMinutes, inUk = Airports[airport]?.country == "GB")
 

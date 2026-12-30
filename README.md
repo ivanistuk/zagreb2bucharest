@@ -120,9 +120,9 @@ boarding pass ready.
 **Each weekend:** above the trips, the app shows the lowest price of each weekend, or of each week if the search isn't
 only about weekends. Tap one to see only its trips. If a price has changed since you last did the same search, the old one stands below it for a day.
 
-**Closer searches:** once the first results are there, the app searches each weekend or week alone, one after the other.
-That sometimes finds better trips, because Kiwi only lists so many flights per search. It takes about half a minute for each,
-and a line above the trips says which one it's at. You can use the results in the meantime. If you tap a weekend, it's
+**Closer searches:** once the first results are there, the app searches each weekend or week alone, one after the other,
+and asks Kiwi about each of its days if there are many flights. That often finds better trips, because Kiwi only lists
+15 flights per search. It takes about a minute for each week, and a line above the trips says which one it's at. You can use the results in the meantime. If you tap a weekend, it's
 next. With more than eight, the app does this for the eight with the lowest prices, and for any other one that you tap.
 Leaving the app can stop these searches.
 
