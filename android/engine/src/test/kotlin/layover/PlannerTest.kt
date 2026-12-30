@@ -809,6 +809,11 @@ class RankingTest {
         fun ranked(trips: List<Trip>, valuePerHour: Double = 10.0) = Options(trips, valuePerHour, wizzClub = false).ranked(all = false)
         assertEquals(mapOf(0 to listOf(fast, cheap), 1 to listOf(overnight)), ranked(listOf(beaten, fast, cheap, overnight)))
         assertEquals(listOf(cheap, fast), ranked(listOf(fast, cheap), 1.0)[0])
+        // Both of them say €20, so the quicker one is enough. The search itself keeps the cheaper one, too.
+        val quicker = trip(20.4, 10)
+        assertEquals(listOf(quicker), ranked(listOf(cheap, quicker))[0])
+        assertEquals(listOf(cheap, quicker), unbeaten(listOf(quicker, cheap), wizzClub = false))
+        assertEquals(2, ranked(listOf(cheap, trip(20.6, 10))).getValue(0).size)
     }
 
     @Test

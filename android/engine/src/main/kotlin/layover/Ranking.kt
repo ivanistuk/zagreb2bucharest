@@ -1,6 +1,7 @@
 package layover
 
 import java.time.Duration
+import kotlin.math.roundToInt
 
 /** Lower is better: price plus what the travel time is worth to you. */
 fun Trip.score(valuePerHour: Double, wizzClub: Boolean): Double =
@@ -9,10 +10,11 @@ fun Trip.score(valuePerHour: Double, wizzClub: Boolean): Double =
 /** Between equal trips, less time on a bus or train is better. */
 private val Trip.rideTime: Duration get() = legs.filter { it.isRide }.fold(Duration.ZERO) { sum, ride -> sum + ride.duration }
 
-/** Trips that no other trip beats on both price and travel time. */
-fun unbeaten(trips: List<Trip>, wizzClub: Boolean): List<Trip> {
+/** Trips that no other trip beats on both price and travel time. In [wholeEuros], as prices are shown, a longer one isn't better for being a few cents cheaper. */
+fun unbeaten(trips: List<Trip>, wizzClub: Boolean, wholeEuros: Boolean = false): List<Trip> {
     val best = mutableListOf<Trip>()
-    for (trip in trips.sortedWith(compareBy({ it.price(wizzClub) }, { it.travelTime }, { it.depart }, { it.rideTime }))) {
+    fun price(trip: Trip) = trip.price(wizzClub).let { if (wholeEuros) it.roundToInt().toDouble() else it }
+    for (trip in trips.sortedWith(compareBy(::price, { it.travelTime }, { it.price(wizzClub) }, { it.depart }, { it.rideTime }))) {
         if (best.isEmpty() || trip.travelTime < best.last().travelTime) best += trip
     }
     return best
@@ -60,7 +62,7 @@ class Options(private val trips: List<Trip>, private val valuePerHour: Double, p
      * groups are compared separately, because lodging isn't in the price.
      */
     fun ranked(all: Boolean): Map<Int, List<Trip>> {
-        val shown = if (all) best else trips.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub) }
+        val shown = if (all) best else trips.groupBy { it.nights }.values.flatMap { unbeaten(it, wizzClub, wholeEuros = true) }
         return shown.groupBy { it.nights }.toSortedMap().mapValues { (_, group) -> group.sortedBy { it.score(valuePerHour, wizzClub) } }
     }
 
