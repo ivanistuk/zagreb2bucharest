@@ -16,6 +16,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import layover.City
 import layover.Leg
 import layover.Mode
 import layover.Offer
@@ -590,6 +591,9 @@ class SavedTripTest {
         assertEquals("The flight at 18:00 now leaves at 18:25", news(bus, transfer, later))
         assertEquals("The bus at 07:30 now leaves at 07:20. The flight at 18:00 now leaves at 18:25 | Was €114 when you saved it", news(moved(bus, at(2, 7, 20)).copy(fare = 52.0), transfer, later))
         assertEquals("The flight at 18:00 now leaves at Wed 3 Feb, 00:10", news(bus, transfer, moved(TO_BANEASA, at(3, 0, 10), at(3, 2, 10))))
+        // It's still the same trip.
+        val now = saved.with(Recheck(trip.copy(legs = listOf(bus, transfer, later)), time), time)
+        assertEquals(listOf(true, true, false), listOf(trip, now.trip, trip.copy(adults = 1)).map { now.isAt(it.savedKey(false)) })
         // A few minutes only matter when something leaves.
         assertNull(news(moved(bus, arrive = at(2, 12, 29)), transfer, TO_BANEASA))
         assertEquals("The bus at 07:30 now arrives at 12:30", news(moved(bus, arrive = at(2, 12, 30)), transfer, TO_BANEASA))
@@ -663,21 +667,34 @@ class SavedTripTest {
     fun `a saved trip leads to the others in its weekend or week`() {
         fun form(start: Int, end: Int, to: String = "Bucharest", weekendOnly: Boolean = false) = // in days of February
             Form(Place("z", "Zagreb", "HR", 45.8, 16.0), Place(to, to, "", 0.0, 0.0), "${LocalDate.of(2027, 1, 31).plusDays(start.toLong())}", "${LocalDate.of(2027, 1, 31).plusDays(end.toLong())}", weekendOnly)
-        fun SavedTrip.around(recent: List<Form>, today: Int = -10) = searchAround(recent, LocalDate.of(2027, 1, 31).plusDays(today.toLong()))
-        fun Form?.dates() = this?.let { "$start $end $weekendOnly" }
+        fun SavedTrip.around(recent: List<Form>, today: Int = -10, set: Form = form(12, 28)) = searchAround(Settings(form = set, recent = recent), LocalDate.of(2027, 1, 31).plusDays(today.toLong()))
+        fun Form.dates() = "$start $end $weekendOnly"
         val found = form(1, 28)
         assertEquals(found.copy(adults = 2), saved.copy(search = found).around(listOf(form(1, 7))))
         assertEquals(found.copy(adults = 2, cabinBag = true), saved.copy(search = found, cabinBag = true).around(emptyList()))
         // Without it, a recent one on the same route that's about this day.
         val others = listOf(form(1, 28, to = "Lisbon"), form(10, 28), form(1, 28, weekendOnly = true))
         assertEquals(found.copy(adults = 2), saved.around(others + found))
-        assertNull(saved.around(others.take(1)))
         // Or else the week alone, as this is a Tuesday.
         for (recent in listOf(others, others.drop(2))) assertEquals("2027-02-01 2027-02-07 false", saved.around(recent).dates())
         assertEquals("2027-02-02 2027-02-07 false", saved.around(others, today = 2).dates()) // the days before are over
         val saturday = saved.copy(trip = trip.copy(legs = trip.legs.map { it.copy(depart = it.depart.plusDays(4), arrive = it.arrive.plusDays(4)) }))
         assertEquals("2027-02-01 2027-02-28 true", saturday.around(others).dates())
         assertEquals("2027-02-05 2027-02-07 true", saturday.around(listOf(form(12, 28, weekendOnly = true))).dates())
+        // Without any on this route, it's one with the options set now, but the cities aren't known yet.
+        val unknown = saved.around(others.take(1), set = form(1, 28, to = "Lisbon").copy(minNights = 1, maxNights = 1, trains = false))
+        assertEquals(found.copy(from = null, to = null, adults = 2, maxNights = 1, trains = false), unknown)
+        assertEquals("2027-02-01 2027-02-07 false", saved.around(emptyList()).dates())
+    }
+
+    @Test
+    fun `the cities of a saved trip are the ones its flights are near`() = runBlocking {
+        val cities = listOf(City("ca", "London, ON", "CA", 42.98, -81.25), City("us", "London", "US", 37.13, -84.08), City("gb", "London", "GB", 51.51, -0.13), City("hr", "Zagreb", "HR", 45.8, 15.98), City("zag", "Zagreb Airport", "HR", 45.74, 16.07))
+        suspend fun ends(route: String, vararg legs: Leg) = saved.copy(route = route, trip = Trip(legs.toList(), 2)).ends { text -> cities.filter { text in it.name } }?.let { (from, to) -> from.id to to.id }
+        assertEquals("gb" to "hr", ends("London → Zagreb", TO_BANEASA.copy(from = "STN", to = "ZAG")))
+        assertEquals("hr" to "gb", ends("Zagreb → London", bus, TO_BANEASA.copy(from = "BUD", to = "LGW")))
+        assertEquals("us" to "hr", ends("London → Zagreb", bus)) // no flight to go by, so the first one
+        assertNull(ends("Zagreb → Bucharest", TO_BANEASA))
     }
 
     @Test
@@ -777,6 +794,10 @@ class SavedTripTest {
         assertNull(by(bus).othersText(emptyList()))
         val both = Trip(listOf(bus, VIA_BERGAMO, bus), 1)
         assertEquals("Or 3 other choices of buses" to "Other buses for these flights", both.othersText(List(3) { both }) to both.othersTitle(listOf(both)))
+        fun saved(shown: Leg, vararg others: Leg, saved: Leg) = others.map(::by).let { by(shown).savedText(it) { trip -> trip == by(saved) } }
+        val earlier = bus.copy(depart = at(2, 6, 30))
+        assertEquals(listOf("Saved", "Saved with another bus", "Saved with a train", null),
+            listOf(saved(bus, earlier, saved = bus), saved(bus, train, earlier, saved = earlier), saved(bus, train, saved = train), saved(bus, train, saved = earlier)))
         val overnight = train.copy(from = "Budapest Kelenföld", arrive = at(3, 1))
         assertEquals(listOf("Tue 2 Feb, 07:30 – 12:20" to "Bus to Budapest Népliget", "Tue 2 Feb, 07:30 – Wed 3 Feb, 01:00" to "Train from Budapest Kelenföld"),
             Trip(listOf(bus, TO_BANEASA, overnight), 1).rideTexts().map { it.first.plain() to it.second })

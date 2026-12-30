@@ -11,11 +11,14 @@ import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
+import layover.Airports
+import layover.City
 import layover.InstantText
 import layover.Leg
 import layover.Mode
 import layover.Recheck
 import layover.Trip
+import layover.distanceKm
 import layover.missed
 import layover.numbered
 import layover.scarcest
@@ -40,10 +43,13 @@ data class SavedTrip(
     val known: Trip? = null,
     /** What it cost at the checks, of which only some are kept for each day. Empty until the first one, and for trips saved before 1.26. */
     val prices: List<Price> = emptyList(),
-    /** The search that found it. Not known for trips saved before 1.34. */
+    /** The search that found it. For trips saved before 1.34, it's only known once you've looked for others around them. */
     val search: Form? = null,
 ) {
     val key: String get() = first.savedKey(cabinBag)
+
+    /** Whether it has this [key], at the times when it was saved or, if something was moved, at those of today. */
+    fun isAt(key: String): Boolean = key == this.key || key == trip.savedKey(cabinBag)
 
     /** Once it has left, the rest of it may be sold out, but that doesn't matter any more. */
     fun hasLeft(now: Instant): Boolean = trip.depart.toInstant() <= now
@@ -60,18 +66,33 @@ data class SavedTrip(
     )
 
     /**
-     * A search for what else there is around the day of this trip: the one that found it or a [recent] one on the same route,
-     * or null if there's none. If that isn't about this day, it's for its weekend or week alone.
+     * A search for what else there is around the day of this trip: the one that found it, or else a recent one on the same route.
+     * If that isn't about this day, it's for its weekend or week alone. If there's none, it has the options that are set now,
+     * and the [ends] are still missing.
      */
-    fun searchAround(recent: List<Form>, today: LocalDate = LocalDate.now()): Form? {
+    fun searchAround(settings: Settings, today: LocalDate = LocalDate.now()): Form {
         val day = trip.depart.toLocalDate()
         fun Form.covers() = day in startDate..endDate && (!weekendOnly || day.dayOfWeek >= DayOfWeek.FRIDAY)
-        val same = listOfNotNull(search) + recent.filter { it.route == route }
-        val form = (same.find { it.covers() } ?: same.firstOrNull() ?: return null).copy(adults = trip.adults, cabinBag = cabinBag)
+        val same = listOfNotNull(search) + settings.recent.filter { it.route == route }
+        val form = (same.find { it.covers() } ?: same.firstOrNull() ?: settings.form.run {
+            copy(from = null, to = null, minNights = minOf(minNights, trip.nights), maxNights = maxOf(maxNights, trip.nights))
+        }).copy(adults = trip.adults, cabinBag = cabinBag)
         if (form.covers()) return form.fromToday(today)
         val weekend = form.weekendOnly && day.dayOfWeek >= DayOfWeek.FRIDAY
         val end = maxOf(day.week.plusDays(6), trip.arrive.toLocalDate())
         return form.copy(start = day.week.plusDays(if (weekend) 4 else 0).toString(), end = end.toString(), weekendOnly = weekend).fromToday(today)
+    }
+
+    /** The two cities of the [route], or null if [find] doesn't know them. Of several with the same name, it's the one nearest to the airport at that end. */
+    suspend fun ends(find: suspend (String) -> List<City>): Pair<Place, Place>? {
+        val flights = trip.legs.filter { it.mode == Mode.FLIGHT }
+        suspend fun end(name: String, airport: String?): Place? {
+            val near = airport?.let(Airports::get)
+            return find(name).filter { it.name == name }.minByOrNull { if (near == null) 0.0 else distanceKm(it.lat, it.lon, near.lat, near.lon) }?.let(Place::of)
+        }
+        val from = end(route.substringBefore(" → "), flights.firstOrNull()?.from) ?: return null
+        val to = end(route.substringAfter(" → "), flights.lastOrNull()?.to) ?: return null
+        return from to to
     }
 
     /** How the price has moved since it was saved, the oldest first. */
@@ -157,7 +178,7 @@ private fun Trip.times(): List<Times> = legs.filter { it.mode != Mode.TRANSFER }
     if (leg.mode == Mode.FLIGHT && leg.segments.isNotEmpty()) leg.segments.map { Times(leg.mode, it.depart, it.arrive) } else listOf(Times(leg.mode, leg.depart, leg.arrive))
 }
 
-private fun Mode.word() = when (this) {
+internal fun Mode.word() = when (this) {
     Mode.BUS -> "bus"
     Mode.TRAIN -> "train"
     else -> "flight"

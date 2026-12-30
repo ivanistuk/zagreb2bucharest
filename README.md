@@ -131,7 +131,8 @@ saved it, or which ride or flight isn't for sale any more. "Check now" checks al
 are. Only the next trip has a picture, the others are short rows. A trip leaves the list a day after it's over.
 
 **Other trips:** a saved trip's screen has a button that shows what else there is in the same weekend or week, for as many people. It does the search again that
-found the trip. For trips saved before version 1.34, it takes a recent search on the same route.
+found the trip. For trips saved before version 1.34, it takes a recent search on the same route, or else looks up the cities and uses the options that are set
+now. In all results, a bookmark marks the trips you've saved, and those you've saved with another bus or train to the same flight.
 
 **How a price has moved:** once the price of a saved trip has changed, a small line shows it, and the trip's screen says when it was lowest and
 highest. Of each day on which it checked, the app

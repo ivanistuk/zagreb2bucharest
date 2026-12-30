@@ -218,17 +218,22 @@ private fun Trips(model: LayoverViewModel, found: Search.Done, period: Period?, 
             if (groups.size > 1 || nights > 0) part("nights $nights") {
                 GroupHeader(if (nights == 0) "Without a night on the way" else "With ${nights(nights)} on the way", "Lodging isn't in the price".takeIf { nights > 0 })
             }
-            trips(trips, "$nights") { trip -> TripCard(trip, club, model.counted(trip).scarcest?.seats, trip.othersText(options.besides(trip))) { model.open(trip, result.checked) } }
+            trips(trips, "$nights") { trip ->
+                val besides = options.besides(trip)
+                TripCard(trip, club, model.counted(trip).scarcest?.seats, trip.savedText(besides, model::isSaved), trip.othersText(besides)) { model.open(trip, result.checked) }
+            }
             // Those that another one beats don't need a picture.
             val others = rest[nights].orEmpty()
             if (others.isNotEmpty()) {
                 part("others $nights") { GroupHeader(if (others.size == 1) "1 other" else "${others.size} others, best first", others.stayText().takeIf { nights > 0 }) }
-                trips(others, "others $nights", joined = true) { trip -> TripRow(trip, club, first = trip === others.first(), last = trip === others.last()) { model.open(trip, result.checked) } }
+                trips(others, "others $nights", joined = true) { trip ->
+                    TripRow(trip, club, trip.savedText(options.besides(trip), model::isSaved), first = trip === others.first(), last = trip === others.last()) { model.open(trip, result.checked) }
+                }
             }
         }
         if (tight.isNotEmpty()) {
             part("tight") { GroupHeader("Tight, but cheaper or quicker", "Less time than you asked for. If you miss a flight, you pay for a new one yourself.") }
-            trips(tight, "tight") { trip -> TripCard(trip, club, model.counted(trip).scarcest?.seats) { model.open(trip, result.checked) } }
+            trips(tight, "tight") { trip -> TripCard(trip, club, model.counted(trip).scarcest?.seats, trip.savedText(emptyList(), model::isSaved)) { model.open(trip, result.checked) } }
         }
         if ((result.trips + tight).any { it.byTrain }) part { TrainCredit() }
     }
@@ -305,7 +310,7 @@ private fun Modifier.toTheEdges() = layout { row, space ->
 }
 
 @Composable
-private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, others: String? = null, onClick: () -> Unit) {
+private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, saved: String?, others: String? = null, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         TripHead(trip) {
@@ -313,6 +318,7 @@ private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, others: String? =
             Text(trip.travelTime.short() + if (trip.travelTime < trip.elapsed) " travelling" else "", style = MaterialTheme.typography.bodySmall, color = muted)
         }
         Column(Modifier.animateContentSize().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { // the seats take a moment to find out
+            if (saved != null) SavedMark(saved)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
             trip.changeTexts().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
@@ -329,7 +335,7 @@ private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, others: String? =
 
 /** One of several short rows, which look like one card from the [first] to the [last]. */
 @Composable
-private fun TripRow(trip: Trip, club: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {
+private fun TripRow(trip: Trip, club: Boolean, saved: String?, first: Boolean, last: Boolean, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val (top, bottom) = (if (first) 20.dp else 0.dp) to if (last) 20.dp else 0.dp
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(MaterialTheme.colorScheme.surfaceContainerLow).clickable(role = Role.Button, onClick = onClick)) {
@@ -337,6 +343,7 @@ private fun TripRow(trip: Trip, club: Boolean, first: Boolean, last: Boolean, on
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(trip.whenText(), style = MaterialTheme.typography.titleMedium)
+                if (saved != null) SavedMark(saved)
                 Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
                 trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             }

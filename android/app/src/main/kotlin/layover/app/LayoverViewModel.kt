@@ -321,6 +321,14 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
         askAgain(Instant.now() - SavedTrips.RECENT)
     }
 
+    /** Opens the search for what else there is around the day of a saved [trip], and keeps it for the next time. If its cities aren't known, they're looked up first. */
+    suspend fun openAround(trip: SavedTrip) {
+        val around = trip.searchAround(settings)
+        val form = if (around.from != null) around else trip.ends(::findCities)?.let { (from, to) -> around.copy(from = from, to = to) } ?: throw SourceException("The cities weren't found")
+        if (trip.search == null) trips.change(trip.key) { copy(search = form) }
+        openSearch(form, trip.trip.depart.toLocalDate().week)
+    }
+
     /** Opens a search from a message about it or from a saved trip, at the weekend or week with this Monday if there's one. */
     fun openSearch(form: Form, week: LocalDate?) {
         start(form)
@@ -337,7 +345,10 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     }
 
     /** The saved trip that is the same as the [open] one. */
-    fun savedAs(open: OpenTrip): SavedTrip? = (open.from?.key ?: open.trip.savedKey(settings.form.cabinBag)).let { key -> savedTrips.find { it.key == key } }
+    fun savedAs(open: OpenTrip): SavedTrip? = (open.from?.key ?: open.trip.savedKey(settings.form.cabinBag)).let { key -> savedTrips.find { it.isAt(key) } }
+
+    /** Whether a [trip] of the search on screen is one of the saved ones. */
+    fun isSaved(trip: Trip): Boolean = savedAs(OpenTrip(trip, null)) != null
 
     /** The [trip] with how many seats are left at the price of its flights, if they've been counted. */
     fun counted(trip: Trip): Trip = counted[trip] ?: trip

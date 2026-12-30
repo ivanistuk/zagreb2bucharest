@@ -60,9 +60,9 @@ import layover.Leg
 import layover.Mode
 import layover.Options
 import layover.Segment
+import layover.SourceException
 import layover.Trip
 import layover.WizzClub
-import layover.week
 
 @Composable
 fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
@@ -109,9 +109,7 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                     )
                     news.forEach { Text(it.text, style = MaterialTheme.typography.bodyMedium, color = it.color) }
                     trip.tightText()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary) }
-                    open.from?.takeIf { !it.hasLeft(now) }?.let { from ->
-                        from.searchAround(model.settings.recent)?.let { form -> OtherTrips(form) { model.openSearch(form, trip.depart.toLocalDate().week) } }
-                    }
+                    open.from?.takeIf { !it.hasLeft(now) }?.let { TripsAround(model, it, messages) }
                 }
             }
             Journey(trip, chapters, horizon, sides, club, now)
@@ -119,7 +117,7 @@ fun TripScreen(model: LayoverViewModel, open: OpenTrip, route: String) {
                 saved?.history()?.takeIf { it.move(club) }?.let { PriceHistory(it, club) }
                 if (saved != null && !saved.hasLeft(now)) WatchSwitch(saved.watched, messages, model::watch)
                 if (trip.leftText(now) == null) listOfNotNull(trip.ticketsText(), trip.priceNote(open.checked)).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
-                if (others.isNotEmpty()) Others(trip, others, club) { model.open(it, open.checked) }
+                if (others.isNotEmpty()) Others(trip, others, club, model::isSaved) { model.open(it, open.checked) }
                 if (trip.byTrain || others.any { it.byTrain }) TrainCredit()
             }
         }
@@ -149,12 +147,27 @@ private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
     }
 }
 
-/** Leads from a saved trip to the others in its weekend or week. */
+/** Leads from a saved [trip] to the others in its weekend or week. */
 @Composable
-private fun OtherTrips(form: Form, onClick: () -> Unit) {
-    OutlinedButton(onClick, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
-        Text("See other trips that ${if (form.weekendOnly) "weekend" else "week"}")
-    }
+private fun TripsAround(model: LayoverViewModel, trip: SavedTrip, notes: SnackbarHostState) {
+    val scope = rememberCoroutineScope()
+    var opening by remember { mutableStateOf(false) }
+    OutlinedButton(
+        onClick = {
+            scope.launch { // ends when you leave this screen
+                opening = true
+                val problem = try {
+                    model.openAround(trip)
+                    null
+                } catch (e: SourceException) {
+                    e.advice()
+                }
+                opening = false
+                if (problem != null) notes.showSnackbar(problem)
+            }
+        },
+        enabled = !opening, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    ) { Text("See other trips that ${if (trip.searchAround(model.settings).weekendOnly) "weekend" else "week"}") }
 }
 
 /** Turns the messages about a saved trip on and off. */
@@ -187,7 +200,7 @@ private fun othersOf(model: LayoverViewModel, open: OpenTrip): List<Trip> {
 }
 
 @Composable
-private fun Others(trip: Trip, others: List<Trip>, club: Boolean, onOpen: (Trip) -> Unit) {
+private fun Others(trip: Trip, others: List<Trip>, club: Boolean, isSaved: (Trip) -> Boolean, onOpen: (Trip) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column {
@@ -206,6 +219,7 @@ private fun Others(trip: Trip, others: List<Trip>, club: Boolean, onOpen: (Trip)
                             Text(times, style = MaterialTheme.typography.bodyLarge)
                             Text(stop, style = MaterialTheme.typography.bodySmall, color = muted)
                         }
+                        if (isSaved(other)) SavedMark()
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         PriceText(other, club, MaterialTheme.typography.titleMedium)

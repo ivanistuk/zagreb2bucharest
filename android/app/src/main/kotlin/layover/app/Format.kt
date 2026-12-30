@@ -162,6 +162,16 @@ fun Trip.othersText(others: List<Trip>): String? = when {
     else -> "Or ${others.size} ${kinds(others, one = others.size == 1)}"
 }
 
+/** "Saved", or "Saved with another bus" if it's one of the [others] with the same flight. Null if none of them [isSaved]. */
+fun Trip.savedText(others: List<Trip>, isSaved: (Trip) -> Boolean): String? {
+    if (isSaved(this)) return SAVED
+    fun Trip.modes() = legs.filter { it.isRide }.map { it.mode }.toSet()
+    val modes = others.find(isSaved)?.modes() ?: return null
+    return "$SAVED with " + modes.joinToString(" and ") { if (it in modes()) "another ${it.word()}" else "a ${it.word()}" }
+}
+
+const val SAVED = "Saved"
+
 /** "Other buses for this flight" */
 fun Trip.othersTitle(others: List<Trip>): String =
     kinds(others).replaceFirstChar { it.uppercase() } + if (legs.filter { it.mode == Mode.FLIGHT }.sumOf { it.changes + 1 } == 1) " for this flight" else " for these flights"
