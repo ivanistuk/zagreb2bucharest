@@ -198,8 +198,8 @@ fun Trip.movesSince(before: Trip): List<String> {
             else -> null
         }
     }
-    return moves + missed(before).map { (next, time) ->
-        val name = "the ${next.mode.word()} at ${next.depart.time()}"
+    return moves + missed(before).map { (next, time, _, way) ->
+        val name = "the ${next.mode.word()} at ${next.depart.time()}" + if (way > Duration.ZERO) " from another airport" else ""
         if (time > Duration.ZERO) "That leaves only ${time.short()} to catch $name, so you'd probably miss it" else "You'd miss $name, as it leaves before you can be there"
     }
 }

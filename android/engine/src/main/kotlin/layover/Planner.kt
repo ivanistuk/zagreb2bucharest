@@ -732,7 +732,7 @@ class Planner(
             // After a ride on the same day, there has to be time for a delay as well.
             val late = if (i >= 2 && nightsBetween(ready, leg.depart) == 0 && trip.legs[i - 2].isRide && nightsBetween(trip.legs[i - 2].arrive, leg.depart) == 0) q.delayMinutes else 0
             listOf(Squeeze(leg.from, Duration.between(ready, leg.depart), Duration.ofMinutes(q.airportMinutes + late), change = false)) +
-                leg.tickets.zipWithNext { a, b -> Squeeze(a.to, Duration.between(a.arrive, b.depart), Duration.ofMinutes(q.changeMinutes(a.to)), change = true) }
+                leg.tickets.zipWithNext { a, b -> Squeeze(a.to, Duration.between(a.arrive, b.depart), Duration.ofMinutes(q.changeMinutes(a.to, b.from)), change = true, next = b.from) }
         }.filter { it.time < it.usual }
 
         /** With only [part] of a trip, the rest may still add nights. */

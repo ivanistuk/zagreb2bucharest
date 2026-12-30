@@ -73,8 +73,9 @@ plenty of trips by then, it only tries the longer ways most likely to be cheaper
 **Separate flight tickets:** for flights with a change, Kiwi adds a fee of about €20 per person (seen in December
 2026). The app adds up the single fares instead, shows Kiwi's price next to them and links to both. It takes Ryanair's
 own fares, and for the few trips with other airlines where it matters, Kiwi's price for each single flight. It only
-does this if there's enough time to change at the same airport: 15 minutes more than you want to be there before a
-flight, so usually 2 h 15 min, and 30 minutes more in the UK for passport control. You collect your bags and check in again. If you miss the second flight, you pay for a
+does this if there's enough time to change: 15 minutes more than you want to be at the airport before a
+flight, so usually 2 h 15 min, and 30 minutes more in the UK for passport control. If the second flight leaves from
+another airport, the way there and 45 minutes in case it takes longer come on top. You collect your bags and check in again. If you miss the second flight, you pay for a
 new one yourself. Kiwi's price can include its Connection Protection, which helps then: both bookings opened in December
 2026 had it, but Kiwi's terms only promise it for some.
 
@@ -181,8 +182,8 @@ December 2026, with other currencies converted at the rates of 28 December, and 
 
 **From one airport to another:** some trips land at one airport of a city and go on from another, such as Milan Bergamo and
 Malpensa. No airline's price includes the way between them, so the app adds it to the price of the trip and says so.
-For eight pairs of airports, it knows what the cheapest usual way costs. Those are in `airport_rides.csv` in the same folder, checked in December 2026.
-For any others, it guesses the price from the distance.
+For eight pairs of airports, it knows what the cheapest usual way costs and how long it takes. Those are in `airport_rides.csv` in the same folder, checked in December 2026.
+Most of the times are rounded up, as websites don't agree on them. For any other airports, it guesses both from the distance.
 
 Travel times are guessed from the distance too, except for 15 airports, such as Milan Malpensa, London Gatwick and
 Bratislava. Of about 50 airports compared with real timetables in December 2026, those are the ones where the guess was

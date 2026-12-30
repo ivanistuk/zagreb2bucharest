@@ -262,8 +262,11 @@ fun Trip.ticketsText(): String? {
 }
 
 /** "Only 2 h 20 min to change at Memmingen airport, instead of 2 h 45 min" */
-fun Squeeze.text(): String =
-    "Only ${time.short()} ${if (change) "to change " else ""}at ${airportName(airport, Airports[airport]?.city ?: airport)} airport, instead of ${usual.short()}"
+fun Squeeze.text(): String {
+    fun name(iata: String) = airportName(iata, Airports[iata]?.city ?: iata)
+    val where = if (next == airport) "at ${name(airport)}" else "from ${name(airport)} to ${name(next)}"
+    return "Only ${time.short()} ${if (change) "to change " else ""}$where airport, instead of ${usual.short()}"
+}
 
 /** Where a trip leaves less time than usual and what that takes, or null when it doesn't. */
 fun Trip.tightText(): String? {

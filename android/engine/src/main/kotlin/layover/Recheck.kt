@@ -130,21 +130,24 @@ internal fun Trip.moved(now: List<Leg>): Trip {
         legs = all,
         stays = stays.mapIndexed { i, stay -> stay.copy(time = maxOf(Duration.ZERO, stay.time + longer.getOrElse(i) { Duration.ZERO })) },
         squeezes = squeezes.mapNotNull { squeeze ->
-            val wait = waits.find { it.next.from == squeeze.airport && it.change == squeeze.change }
+            val wait = waits.find { it.next.from == squeeze.next && it.change == squeeze.change }
             // In one booking, the time to change between the flights isn't yours to worry about.
             if (wait == null) squeeze.takeIf { !it.change } else squeeze.copy(time = wait.time)
         }.filter { it.time < it.usual },
     )
 }
 
-/** The [time] between getting somewhere and the [next] ride or flight from there. [change] says whether that's between two flights booked one by one. */
-data class Wait(val next: Leg, val time: Duration, val change: Boolean)
+/**
+ * The [time] between getting somewhere and the [next] ride or flight. [change] says whether that's between two flights booked one by one.
+ * If those use different airports, the [way] from one to the other takes a part of it.
+ */
+data class Wait(val next: Leg, val time: Duration, val change: Boolean, val way: Duration = Duration.ZERO)
 
 /** Everything you have to catch, in order. Between flights in one booking, that isn't yours to worry about. */
 private fun List<Leg>.waits(): List<Wait> = flatMapIndexed { i, leg ->
     val ready = getOrNull(i - 1)?.arrive.takeIf { leg.mode != Mode.TRANSFER }
     listOfNotNull(ready?.let { Wait(leg, Duration.between(it, leg.depart), change = false) }) +
-        leg.tickets.zipWithNext { a, b -> Wait(b, Duration.between(a.arrive, b.depart), change = true) }
+        leg.tickets.zipWithNext { a, b -> Wait(b, Duration.between(a.arrive, b.depart), change = true, way = Duration.ofMinutes(wayBetween(a.to, b.from).minutes)) }
 }
 
 /** What you'd probably miss, because less than an hour is left for a flight, or hardly any time for a bus or train, and there was more [before]. */
@@ -152,7 +155,7 @@ fun Trip.missed(before: Trip): List<Wait> {
     val planned = before.legs.waits()
     return legs.waits().filter { wait ->
         val least = if (wait.next.mode == Mode.FLIGHT) Query.SHORTEST_CHANGE else TIME_FOR_RIDE
-        wait.time.toMinutes() < least && planned.any { it.next.from == wait.next.from && it.change == wait.change && it.time > wait.time }
+        (wait.time - wait.way).toMinutes() < least && planned.any { it.next.from == wait.next.from && it.change == wait.change && it.time > wait.time }
     }
 }
 

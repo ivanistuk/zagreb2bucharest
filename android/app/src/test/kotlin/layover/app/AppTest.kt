@@ -351,6 +351,7 @@ class FormatTest {
         val change = Squeeze("FMM", Duration.ofMinutes(140), Duration.ofMinutes(165), change = true)
         val early = Squeeze("BGY", Duration.ofMinutes(90), Duration.ofMinutes(120), change = false)
         assertEquals("Only 2 h 20 min to change at Memmingen airport, instead of 2 h 45 min", change.text().plain())
+        assertEquals("Only 5 h to change from Milan Bergamo to Milan Malpensa airport, instead of 5 h 20 min", Squeeze("BGY", Duration.ofHours(5), Duration.ofMinutes(320), change = true, next = "MXP").text().plain())
         val trip = Trip(listOf(VIA_BERGAMO), 1)
         assertNull(trip.tightText())
         assertEquals("Only 1 h 30 min at Milan Bergamo airport, instead of 2 h. Check in online before you leave.", trip.copy(squeezes = listOf(early)).tightText()?.plain())
@@ -632,6 +633,11 @@ class SavedTripTest {
         val second = flight(VIA_BERGAMO.segments[0], VIA_BERGAMO.segments[1].copy(depart = at(1, 22, 10)))
         assertEquals(listOf("The flight at 21:45 now leaves at 22:10"), two.copy(legs = listOf(second)).movesSince(two))
         assertEquals(emptyList(), two.movesSince(two))
+        // The way to another airport takes 2 h 20 min.
+        val hops = listOf(hop("Ryanair", "ZAG", "BGY", at(2, 11), at(2, 12)), hop("Ryanair", "MXP", "OTP", at(2, 18), at(2, 21)))
+        fun apart(vararg hops: Segment) = flight(*hops).let { both -> Trip(listOf(both.copy(tickets = hops.map { flight(it) })), 1) }
+        val sooner = apart(hops[0], hops[1].copy(depart = at(2, 15)))
+        assertEquals(listOf("The flight at 18:00 now leaves at 15:00", "That leaves only 3 h to catch the flight at 15:00 from another airport, so you'd probably miss it"), sooner.movesSince(apart(*hops.toTypedArray())).map { it.plain() })
     }
 
     @Test

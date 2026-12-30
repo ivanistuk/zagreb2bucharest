@@ -90,7 +90,7 @@ data class Leg(
         }
 
     /** What each of you pays to get to another airport, where the next flight doesn't leave from the one you land at. No airline's price has that. */
-    val airportRides: Double get() = if (mode == Mode.FLIGHT) segments.zipWithNext().sumOf { (a, b) -> rideBetween(a.to, b.from) } else 0.0
+    val airportRides: Double get() = if (mode == Mode.FLIGHT) segments.zipWithNext().sumOf { (a, b) -> wayBetween(a.to, b.from).pricePerPerson } else 0.0
 
     /** Only a non-stop Wizz Air flight has a known Wizz fare to discount. */
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
@@ -107,9 +107,9 @@ data class Stay(val city: String, val nights: Int, val time: Duration, val count
     }
 }
 
-/** Less [time] than [usual] at an [airport]: before a flight, or to [change] between two that are booked one by one. */
+/** Less [time] than [usual] at an [airport]: before a flight, or to [change] between two that are booked one by one. The [next] one may leave from another airport. */
 @Serializable
-data class Squeeze(val airport: String, val time: Duration, val usual: Duration, val change: Boolean)
+data class Squeeze(val airport: String, val time: Duration, val usual: Duration, val change: Boolean, val next: String = airport)
 
 /** [stays] has one wherever a ride or a flight follows another. [squeezes] says where there's less time than asked for. */
 @Serializable
@@ -237,6 +237,9 @@ data class Query(
 
     /** The least time between two flights that are booked one by one, for a change at this [airport]. */
     fun changeMinutes(airport: String): Long = shortestChange ?: timeToChange(airportMinutes, inUk = Airports[airport]?.country == "GB")
+
+    /** The same if the next flight may leave from another airport. The bus or train there can be late, too. */
+    fun changeMinutes(from: String, to: String): Long = changeMinutes(from) + if (from == to) 0 else wayBetween(from, to).minutes + delayMinutes
 
     /** The same search for trips that only just miss it: with less time at airports and between flights. */
     val tight: Query
