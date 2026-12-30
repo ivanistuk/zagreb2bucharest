@@ -242,7 +242,9 @@ class Kiwi(private val http: Http) : FlightSource {
     private suspend fun onDay(leg: Leg, q: Query, hour: Int? = null): List<Leg> {
         val day = leg.depart.toLocalDate()
         val ends = listOf(leg.from, leg.to).map { listOf(Airports[it] ?: return emptyList()) }
-        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via = leg.segments.dropLast(1).map { it.to }, hour = hour)
+        // With a change of airport, Kiwi only finds it by both of them.
+        val via = leg.segments.zipWithNext().flatMap { (a, b) -> listOf(a.to, b.from) }.distinct()
+        return search(ends[0], ends[1], day, day, q, leg.changes, "price", via, hour)
     }
 
     /** Whether these flights have the same numbers as the [others], whatever their times. */

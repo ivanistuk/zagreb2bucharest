@@ -125,6 +125,9 @@ class KiwiTest {
         assertNull(kiwi.together(legs.getValue(133.0).let { it.copy(segments = it.segments.dropLast(1)) }, q))
         kiwi.together(legs.getValue(133.0).let { it.copy(depart = it.depart.withHour(23)) }, q)
         assertTrue(asked.endsWith("23 -")) // Kiwi doesn't take 24
+        // With a change of airport, it finds nothing by the first of them alone.
+        kiwi.together(legs.getValue(133.0).let { it.copy(segments = listOf(it.segments[0], it.segments[1].copy(from = "MXP"))) }, q)
+        assertTrue(asked.startsWith("ZAG OTP BGY,MXP "))
     }
 
     @Test
