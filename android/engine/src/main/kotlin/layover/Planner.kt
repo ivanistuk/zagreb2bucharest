@@ -627,14 +627,17 @@ class Planner(
                 c.flight.duration.toMinutes() + c.hubs.sumOf { it.rideMinutes } + transfers.sumOf { it.duration.toMinutes() }
         }
 
-        /** The flights of each day that no other one of that day beats on both price and time, as the [shortlist] may only have those of the cheapest days. */
+        /**
+         * The flights of each day that no other one of that day beats on both price and time, as the [shortlist] may only have those
+         * of the cheapest days. Flights that may cost less one by one count without Kiwi's fee, as their own prices come later.
+         */
         internal fun bestOfEachDay(candidates: List<Candidate>, q: Query): List<Candidate> =
             candidates.filter { possible(it, q) }.groupBy { it.flight.depart.toLocalDate() }.values.flatMap { day ->
-                val best = mutableListOf<Pair<Candidate, Long>>()
-                for ((c, rough) in day.map { it to roughly(it, q) }.sortedWith(compareBy({ it.second.first }, { it.second.second }))) {
-                    if (best.isEmpty() || rough.second < best.last().second) best += c to rough.second
-                }
-                best.map { it.first }
+                val best = mutableListOf<Pair<Double, Long>>()
+                day.map { it to roughly(it, q) }.sortedWith(compareBy({ it.second.first }, { it.second.second })).filter { (c, rough) ->
+                    val hoped = rough.first - if (splits(c.flight, q)) MOST_FEE * q.adults else 0.0
+                    best.none { (price, minutes) -> price <= hoped && minutes <= rough.second }.also { if (it) best += rough }
+                }.map { it.first }
             }
 
         /** The best flights by rough price and time, at most a third of them through any one layover city. */

@@ -785,6 +785,18 @@ class PlannerTest {
     }
 
     @Test
+    fun `a booking that may be cheaper one by one isn't beaten before its price is known`() = runTest {
+        fun offer(price: Double, vararg flights: Leg) = booked(flights.toList()).copy(fare = price, url = "kiwi", tickets = emptyList())
+        fun pair(carrier: String, start: String, price: Double) =
+            offer(price, single("ZAG", "FMM", FRIDAY, "07:40", "08:55", 0.0), single("FMM", "BBU", FRIDAY, start, "16:35", 0.0, carrier))
+        fun kept(vararg all: Leg) = Planner.bestOfEachDay(all.map { Candidate(it) }, query()).map { it.flight.fare }
+        val quicker = single("ZAG", "BBU", FRIDAY, "10:00", "12:00", 110.0)
+        assertEquals(listOf(110.0, 130.0), kept(quicker, pair("Wizz Air", "13:25", 130.0)))
+        // Kiwi's fee is about 25 at most, Lufthansa sells both flights on one ticket, and here there's no time to change.
+        assertEquals(listOf(110.0), kept(quicker, pair("Wizz Air", "13:25", 136.0), pair("Lufthansa", "13:25", 130.0), pair("Wizz Air", "09:55", 130.0)))
+    }
+
+    @Test
     fun `each day keeps its best night in a city`() = runTest {
         fun night(day: LocalDate, price: Double, via: String = "BGY") =
             listOf(single("ZAG", via, day, "18:40", "19:55", price), single(via, "OTP", day.plusDays(1), "15:35", "17:45", 50.0))
