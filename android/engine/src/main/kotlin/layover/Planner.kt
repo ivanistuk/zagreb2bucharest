@@ -623,7 +623,7 @@ class Planner(
         /** About what a trip with this flight costs, and how many minutes it takes without the time at airports. */
         private fun roughly(c: Candidate, q: Query): Pair<Double, Long> {
             val transfers = airportTransfers(c, q).toList()
-            return c.flight.ownFare + permits(c.flight, q) + c.hubs.sumOf { it.priceHint } * q.adults + transfers.sumOf { it.fare } to
+            return c.flight.ownFare + extras(c.flight, q) + c.hubs.sumOf { it.priceHint } * q.adults + transfers.sumOf { it.fare } to
                 c.flight.duration.toMinutes() + c.hubs.sumOf { it.rideMinutes } + transfers.sumOf { it.duration.toMinutes() }
         }
 
@@ -670,7 +670,7 @@ class Planner(
             val transfers = airportTransfers(c, q).toList()
             val buses = c.hubs.filter { !it.byTrain }
             // Some buses cost half of what FlixBus names as the lowest price to a city, and a few are a fifth quicker.
-            val price = c.flight.price(q.adults, wizzClub = true) + permits(c.flight, q) + transfers.filter { !it.byTaxi }.sumOf { it.fare } +
+            val price = c.flight.price(q.adults, wizzClub = true) + extras(c.flight, q) + transfers.filter { !it.byTaxi }.sumOf { it.fare } +
                 buses.sumOf { hub -> hub.stops.minOf { it.city.priceHint ?: 0.0 } } * q.adults * 0.5
             val minutes = q.airportMinutes + c.flight.duration.toMinutes() + EXIT_MINUTES +
                 transfers.sumOf { it.duration.toMinutes() } + buses.sumOf { it.rideMinutes } * 0.8
@@ -680,9 +680,9 @@ class Planner(
             }
         }
 
-        /** What any trip with this [flight] costs for travel permits, as in [Trip.ukPermits]. */
-        private fun permits(flight: Leg, q: Query): Double =
-            if (listOf(q.origin, q.destination).none { it.country == "GB" } && (flight.depart.inUk || flight.ukEntry != null)) UK_PERMIT * q.adults else 0.0
+        /** What any trip with this [flight] costs for travel permits and for getting to another airport, as in [Trip.ukPermits] and [Trip.airportRides]. */
+        private fun extras(flight: Leg, q: Query): Double =
+            flight.airportRides * q.adults + if (listOf(q.origin, q.destination).none { it.country == "GB" } && (flight.depart.inUk || flight.ukEntry != null)) UK_PERMIT * q.adults else 0.0
 
         /** Getting to the flight's first airport just in time, and away from its last one, with the nearest stop of a layover city. */
         private fun airportTransfers(c: Candidate, q: Query): Pair<Leg, Leg> {

@@ -1298,6 +1298,23 @@ class GeoTest {
     }
 
     @Test
+    fun `getting from one airport to another between two flights is in the price`() = runTest {
+        assertEquals(listOf(20.0, 20.0, 0.0), listOf(rideBetween("BGY", "MXP"), rideBetween("MXP", "BGY"), rideBetween("MXP", "MXP")))
+        assertEquals(12.6, rideBetween("LHR", "STN"), 0.3) // a guess
+        for ((pair, price) in Airports.rides) assertTrue(pair.size == 2 && Airports.all.keys.containsAll(pair) && price in 5.0..40.0, "$pair")
+        fun kiwi(via: String, then: String, price: Double) = booked(listOf(single("ZAG", via, FRIDAY, "08:00", "09:20", 0.0), single(then, "OTP", FRIDAY, "16:00", "18:10", 0.0))).copy(fare = price, tickets = emptyList())
+        val other = kiwi("BGY", "MXP", 100.0)
+        val same = kiwi("BGY", "BGY", 130.0)
+        fun price(leg: Leg, adults: Int) = Trip(listOf(leg), adults).price(false)
+        assertEquals(listOf(120.0, 140.0, 130.0), listOf(price(other, 1), price(other, 2), price(same, 2)))
+        // So for two, it's the dearer one, also when choosing which flights to look at.
+        val best = Planner.bestOfEachDay(listOf(other, same).map { Candidate(it) }, query { copy(adults = 2) })
+        assertEquals(listOf(130.0), best.map { it.flight.fare })
+        // Two stations of a train aren't airports.
+        assertEquals(0.0, other.copy(mode = Mode.TRAIN).airportRides)
+    }
+
+    @Test
     fun `getting to a known airport takes as long as its bus or train, and elsewhere it's a guess`() {
         fun minutes(km: Double, airport: String?) = transferEstimate(km, airport).minutes
         assertEquals(listOf(45L, 87L, 87L), listOf(minutes(40.1, "LGW"), minutes(40.1, null), minutes(40.1, "SKP")))

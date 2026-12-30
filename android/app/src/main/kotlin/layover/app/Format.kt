@@ -213,6 +213,9 @@ fun Trip.taxiText(): String? = legs.filter { it.byTaxi }.takeIf { it.isNotEmpty(
 /** "Includes about €48 for UK travel permits", or null when none are needed. */
 fun Trip.permitText(): String? = if (ukEntry == null) null else "Includes about ${euros(ukPermits)} for ${if (adults == 1) "a UK travel permit" else "UK travel permits"}"
 
+/** "Includes about €11 for the way to another airport", or null when every flight leaves from where you are. */
+fun Trip.airportRideText(): String? = if (airportRides == 0.0) null else "Includes about ${euros(airportRides)} for the way to another airport"
+
 /** What it takes to go through the UK on the way. */
 fun Trip.ukText(): String = "Passport control: EU citizens need a passport, not just an identity card, and a travel permit (ETA). It costs £20 each and is valid for two years. " +
     "The price of the trip includes it, so you pay about ${euros(ukPermits)} less if you already have one."
@@ -317,7 +320,7 @@ fun Trip.pauseBefore(i: Int): String? {
 fun Leg.warnings(): List<String> = if (mode != Mode.FLIGHT) emptyList() else segments.zipWithNext { a, b ->
     val single = a.soldAlone || b.soldAlone
     listOfNotNull(
-        "You land at ${a.to} but leave from ${b.from}, a different airport.".takeIf { a.to != b.from },
+        "You land at ${a.to} but leave from ${b.from}, a different airport. The way there costs about ${euros(airportRides)} each, which the price of the trip includes.".takeIf { a.to != b.from },
         when {
             tickets.isNotEmpty() -> "These are separate tickets: collect bags and check in again. If you miss the second flight, you pay for a new one yourself."
             single || a.carrier != b.carrier -> "The two flights ${if (single) "are" else "may be"} separate tickets: collect bags and check in again. " +
@@ -463,7 +466,7 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     }
     val head = listOfNotNull(
         "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",
-        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, shortNightsText(), permitText(), discountText(club),
+        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, shortNightsText(), permitText(), airportRideText(), discountText(club),
     ).plus(squeezes.map { it.text() }).joinToString("\n")
     val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')

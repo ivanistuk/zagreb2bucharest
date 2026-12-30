@@ -327,7 +327,7 @@ private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, saved: String?, o
             if (seats != null) SeatsLeft(seats)
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
-            listOfNotNull(trip.permitText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            listOfNotNull(trip.permitText(), trip.airportRideText(), trip.taxiText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.discountText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
         }
     }

@@ -179,6 +179,11 @@ usual bus or train to the city. For Zagreb, that's a ticket for city bus 290, no
 site of the operator, the airport or the city, most others in travel guides. For Paris, it's the price planned for 2027. They were checked in
 December 2026, with other currencies converted at the rates of 28 December, and need updating by hand about once a year. For all other airports, the app guesses the price from the distance.
 
+**From one airport to another:** some trips land at one airport of a city and go on from another, such as Milan Bergamo and
+Malpensa. No airline's price includes the way between them, so the app adds it to the price of the trip and says so.
+For eight pairs of airports, it knows what the cheapest usual way costs. Those are in `airport_rides.csv` in the same folder, checked in December 2026.
+For any others, it guesses the price from the distance.
+
 Travel times are guessed from the distance too, except for 15 airports, such as Milan Malpensa, London Gatwick and
 Bratislava. Of about 50 airports compared with real timetables in December 2026, those are the ones where the guess was
 at least 10 minutes off. Their times are in `airport_times.csv` in the same folder, and include the usual wait for a bus or train.

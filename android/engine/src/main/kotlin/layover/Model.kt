@@ -89,6 +89,9 @@ data class Leg(
                 .any { leaves < it.atTime(NIGHT_TO, 0) && arrives > it.atTime(NIGHT_FROM, 0) }
         }
 
+    /** What each of you pays to get to another airport, where the next flight doesn't leave from the one you land at. No airline's price has that. */
+    val airportRides: Double get() = if (mode == Mode.FLIGHT) segments.zipWithNext().sumOf { (a, b) -> rideBetween(a.to, b.from) } else 0.0
+
     /** Only a non-stop Wizz Air flight has a known Wizz fare to discount. */
     val isWizz: Boolean get() = mode == Mode.FLIGHT && changes == 0 && carrier.startsWith("Wizz Air")
 }
@@ -139,7 +142,10 @@ data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = em
     /** What the travel permits for the UK cost. Whoever goes there anyway needs one for that already. */
     val ukPermits: Double get() = if (ukEntry == null) 0.0 else UK_PERMIT * adults
 
-    fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) } + ukPermits
+    /** What it costs to get from one airport to another between two flights. */
+    val airportRides: Double get() = legs.sumOf { it.airportRides } * adults
+
+    fun price(wizzClub: Boolean): Double = legs.sumOf { it.price(adults, wizzClub) } + ukPermits + airportRides
 }
 
 /**

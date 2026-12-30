@@ -63,6 +63,9 @@ object Airports {
      */
     internal val fares: Map<String, CityFare> by lazy { table("airport_fares.csv") { f -> f[0] to CityFare(f[1].toDouble(), f[2].toDouble()) }.toMap() }
 
+    /** What the cheapest usual way between two airports of a city costs per person in EUR, either way. Checked like the [fares]. */
+    internal val rides: Map<Set<String>, Double> by lazy { table("airport_rides.csv") { f -> setOf(f[0], f[1]) to f[2].toDouble() }.toMap() }
+
     /**
      * How long a usual cheap bus or train takes to a city, with half the time between two of them as the wait, rounded up
      * to 5 minutes. About 50 airports were checked in December 2026. These are the ones where the guess was at least 10 minutes off.
@@ -167,6 +170,12 @@ fun transferEstimate(km: Double, airport: String? = null): Transfer =
         Airports.times[airport]?.find { it.covers(km) }?.minutes ?: (15 + 1.8 * km).roundToLong(),
         Airports.fares[airport]?.takeIf { it.covers(km) }?.price ?: (((1.5 + 0.17 * km) * 10).roundToInt() / 10.0),
     )
+
+/** What each of you pays to get from one airport to another by bus or train, or a rough guess. */
+internal fun rideBetween(from: String, to: String): Double = when {
+    from == to -> 0.0
+    else -> Airports.rides[setOf(from, to)] ?: Airports[from]?.let { a -> Airports[to]?.let { b -> transferEstimate(distanceKm(a.lat, a.lon, b.lat, b.lon)).pricePerPerson } } ?: 0.0
+}
 
 /**
  * Roughly what a taxi to or from an airport [km] away costs, for up to [TAXI_SEATS] people. Fitted to the fares

@@ -243,7 +243,11 @@ class FormatTest {
     @Test
     fun `a change of airport is a warning too`() {
         val leg = flight(hop("Wizz Air", "ZAG", "BGY", at(1, 8), at(1, 9)), hop("Wizz Air", "MXP", "OTP", at(1, 15), at(1, 18)))
-        assertEquals("You land at BGY but leave from MXP, a different airport.", leg.warnings().first())
+        assertEquals("You land at BGY but leave from MXP, a different airport. The way there costs about €20 each, which the price of the trip includes.", leg.warnings().first())
+        val trip = Trip(listOf(leg.copy(fare = 100.0)), 2)
+        assertEquals("€140" to "Includes about €40 for the way to another airport", trip.let { it.priceText(false) to it.airportRideText() })
+        assertTrue("\nIncludes about €40 for the way to another airport\n" in trip.shareText("Zagreb → Bucharest", false, null))
+        assertNull(Trip(listOf(VIA_BERGAMO), 2).airportRideText())
     }
 
     @Test
