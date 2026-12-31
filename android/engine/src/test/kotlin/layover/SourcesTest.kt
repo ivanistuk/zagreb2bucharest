@@ -648,6 +648,27 @@ class TransitousTest {
     }
 
     @Test
+    fun `a Swiss train has the Swiss price, but not a through train from abroad`() = runBlocking {
+        val basel = City("bsl", "Basel", "CH", 47.558, 7.573)
+        val interlaken = City("int", "Interlaken", "CH", 46.690, 7.869)
+        val strasbourg = City("sxb", "Strasbourg", "FR", 48.584, 7.746)
+        fun part(mode: String, a: City, start: String, b: City, end: String) = """
+            {"mode":"$mode","agencyName":"SBB","displayName":"X","scheduledStartTime":"2027-02-01T$start:00Z","scheduledEndTime":"2027-02-01T$end:00Z",
+            "from":{"name":"${a.name}","tz":"${a.zone}","lat":${a.lat},"lon":${a.lon}},"to":{"name":"${b.name}","tz":"${b.zone}","lat":${b.lat},"lon":${b.lon}}}"""
+        suspend fun fare(from: City, to: City, vararg parts: String, adults: Int = 1) = transitous { plan(parts.toList()) }.rides(from, to, START, adults).single().fare
+        val home = part("LONG_DISTANCE", basel, "10:00", interlaken, "12:00")
+        assertEquals(listOf(65.0, 130.0), listOf(1, 2).map { fare(basel, interlaken, home, adults = it) }) // normally 64 francs
+        // The regional train over the border needs a ticket of its own, in both directions.
+        assertEquals(65.0 + 16, fare(strasbourg, interlaken, part("REGIONAL_RAIL", strasbourg, "08:00", basel, "09:20"), home))
+        assertEquals(2 * (65.0 + 16), fare(interlaken, strasbourg, part("LONG_DISTANCE", interlaken, "08:00", basel, "10:00"), part("REGIONAL_RAIL", basel, "10:30", strasbourg, "12:00"), adults = 2))
+        // A through train may have cheap tickets for all of it, and one that only goes to the border has nothing to add.
+        val through = trainEstimate(distanceKm(strasbourg.lat, strasbourg.lon, interlaken.lat, interlaken.lon), false)
+        assertEquals(24.0, through)
+        assertEquals(through, fare(strasbourg, interlaken, part("HIGHSPEED_RAIL", strasbourg, "08:00", basel, "09:20"), home))
+        assertEquals(16.0, fare(strasbourg, basel, part("REGIONAL_RAIL", strasbourg, "08:00", basel, "09:20")))
+    }
+
+    @Test
     fun `time on a sleeper doesn't count as awake and costs a couchette`() = runBlocking {
         val leg = transitous { plan(listOf(
             part("NIGHT_RAIL", "EN 40414", "Zagreb", "01T18:21", "Salzburg", "02T03:21"), part("REGIONAL_RAIL", "BRB", "Salzburg", "02T04:00", "Munich", "02T06:00"),

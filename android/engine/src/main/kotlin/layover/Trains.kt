@@ -68,6 +68,14 @@ private val GERMAN_DAYS = DayOfWeek.entries.zip(listOf(34.0, 28.0, 28.0, 38.0, 4
 private const val GERMAN_LEAST = 7.0
 
 /**
+ * The same within Switzerland, where most tickets have one price that depends on the distance only. Fitted to seven that travel
+ * sites name for 2026, at EUR 1.09 a franc: Zurich to Lucerne 28 francs and to Interlaken 76, Basel to Interlaken 64 and to Geneva 75, Bern to
+ * Geneva 51, Zermatt to Geneva 96 and to Interlaken 86. The last two are higher than this says, as trains go a long way around the mountains.
+ * For some trains, there are a few tickets at up to half off: https://www.seat61.com/Swiss-trains.htm
+ */
+internal fun swissEstimate(km: Double): Double = (20 + 0.45 * km).roundToInt().toDouble()
+
+/**
  * Trains from Transitous, a volunteer-run service with timetables from all over
  * Europe. It's free for open-source, non-commercial apps that say in [agent] how
  * to reach their author (https://transitous.org/api/), up to 720 searches a day.
@@ -216,7 +224,8 @@ class Transitous(
         val sleeps = segments.any { it.sleeper && Duration.between(it.depart, it.arrive).toHours() >= 5 }
         val leg = Leg(
             Mode.TRAIN, segments.first().fromCity, segments.last().toCity, segments.first().depart, segments.last().arrive,
-            price(from, to, sleeps, adults, segments.first().depart.toLocalDate(), fast = used.any { it.text("mode") in LONG_DISTANCE }),
+            overSwissBorder(used, from, to)?.let { it * adults }
+                ?: price(from, to, sleeps, adults, segments.first().depart.toLocalDate(), fast = used.any { it.text("mode") in LONG_DISTANCE }),
             segments.map { it.carrier }.filter { it.isNotEmpty() }.distinct().joinToString(" + "),
             segments.map { it.number }.filter { it.isNotEmpty() }.joinToString(" + "),
             segments.size - 1, segments,
@@ -233,9 +242,25 @@ class Transitous(
     private fun price(a: City, b: City, sleeper: Boolean, adults: Int, day: LocalDate, fast: Boolean = false): Double {
         Hzpp.route(a, b).takeIf { !sleeper }?.let { return it.price(adults, day, today()) }
         val km = distanceKm(a.lat, a.lon, b.lat, b.lon)
+        if (!sleeper && a.country == SWITZERLAND && b.country == SWITZERLAND) return adults * swissEstimate(km)
         // Regional trains cost the same every day.
         val german = fast && !sleeper && GERMANY in listOf(a.country, b.country)
         return adults * if (german) germanEstimate(km, day, ChronoUnit.DAYS.between(today(), day)) else trainEstimate(km, sleeper)
+    }
+
+    /**
+     * What someone pays who crosses the border of Switzerland by regional train, as from Strasbourg to Basel: one ticket up to
+     * there and a Swiss one for the rest. Null for other rides, as through trains have cheap tickets for the whole of them.
+     */
+    private fun overSwissBorder(used: List<JsonObject>, from: City, to: City): Double? {
+        if ((from.country == SWITZERLAND) == (to.country == SWITZERLAND)) return null
+        fun swissEnds(part: JsonObject) = listOf("from", "to").count { part.getValue(it).jsonObject.textOrNull("tz") == SWISS_ZONE }
+        if (used.any { swissEnds(it) == 1 && it.text("mode") in LONG_DISTANCE }) return null
+        val inside = used.filter { swissEnds(it) == 2 }.ifEmpty { return null }
+        val border = (if (to.country == SWITZERLAND) inside.first().getValue("from") else inside.last().getValue("to")).jsonObject
+        fun km(city: City) = distanceKm(city.lat, city.lon, border.number("lat")!!, border.number("lon")!!)
+        val (swiss, other) = if (to.country == SWITZERLAND) to to from else from to to
+        return swissEstimate(km(swiss)) + trainEstimate(km(other), sleeper = false)
     }
 
     private fun time(stamp: String, place: JsonObject, city: City) =
@@ -259,6 +284,8 @@ class Transitous(
 
         const val GERMANY = "DE"
         const val BAHN = "https://int.bahn.de/en"
+        const val SWITZERLAND = "CH"
+        const val SWISS_ZONE = "Europe/Zurich"
 
         const val ANYWHERE = "45.804,15.979"
         val WINDOW_END = Regex("""timetable window \[[^,\]]*, (\d{4}-\d\d-\d\d) (\d\d:\d\d)\[""") // the end isn't part of it

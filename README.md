@@ -50,6 +50,10 @@ to and from Germany, the guess is higher shortly before the ride and for Fridays
 on what the cheapest tickets between the five biggest cities cost from June 2024 to April 2026. The numbers stand in
 `android/engine/src/main/kotlin/layover/Trains.kt` and need updating by hand.
 
+Swiss trains cost far more for their distance, about €65 per person from Basel to Interlaken, and mostly the same every day. So within Switzerland
+the guess is close to the normal fare, fitted to seven that travel sites named in 2026. Some trains have a few cheaper tickets, at up to
+[half off](https://www.seat61.com/Swiss-trains.htm). Through trains from abroad are guessed as before, because they do have cheap tickets.
+
 From Zagreb to Ljubljana, Maribor, Graz, Villach, Salzburg, Vienna, Munich (by day) and Budapest, and from
 Rijeka to Ljubljana, it uses the fares that the Croatian railway [publishes](https://hzpp.hr/en/international/europe-by-train).
 They count only for the trains listed there, mostly the direct ones, and are sold at the railway's international ticket
