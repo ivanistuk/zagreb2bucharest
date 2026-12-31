@@ -7,7 +7,7 @@ such as Zagreb → Budapest by bus, then Budapest → Bucharest by plane.
 
 There are two versions: an Android app in [android/](android/), and a simpler command-line
 tool. Trains, cabin bag prices, taxis at night, the extra cities, the longer ways,
-separate flight tickets, nights between flights, tight trips, UK travel permits, seats left, saved trips, price messages, closer searches of each weekend, real fares to and from airports,
+separate flight tickets, nights between flights, tight trips, UK travel permits, seats left, saved trips, price messages, closer searches of each weekend, real fares to and from airports, faraway airports and stations,
 Ryanair's own price for every one of its flights and Wizz Air's likely own prices are only in the app.
 Neither needs a server, an account or a key.
 
@@ -192,6 +192,12 @@ Most of the times are rounded up, as websites don't agree on them. For any other
 Travel times are guessed from the distance too, except for 15 airports, such as Milan Malpensa, London Gatwick and
 Bratislava. Of about 50 airports compared with real timetables in December 2026, those are the ones where the guess was
 at least 10 minutes off. Their times are in `airport_times.csv` in the same folder, and include the usual wait for a bus or train.
+
+**Faraway airports:** a bus or train and a flight are only joined if the airport is within 65 km of the stop. Seven airports are farther
+from a big city, but have a direct bus there: Beauvais for Paris, Girona for Barcelona, Memmingen for Munich, Hahn for Frankfurt,
+Skavsta for Stockholm, Pisa for Florence and Katowice for Kraków. The app knows what those buses cost and how long they take. That's in
+`far_airports.csv` in the same folder, from websites checked in December 2026, some of them travel guides or ticket shops. The time for
+Beauvais includes the metro across Paris. This is only for cities on the way: if you start in Paris or go there, FlixBus has a bus to Beauvais.
 
 **Airports at night:** from midnight to 4:30, most airports have no bus or train to the city. The app then counts a taxi,
 with a price it guesses from the distance and marks with "about". It knows 20 airports with a bus or train all night, such

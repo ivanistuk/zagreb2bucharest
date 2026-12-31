@@ -1,0 +1,8 @@
+iata,city,lat,lon,eur,minutes,ride,seen on
+BVA,Paris,48.857,2.352,20.5,115,"Aérobus to Porte Maillot, 17.90, then metro","aeroportparisbeauvais.com, checked in December 2026"
+FMM,Munich,48.137,11.575,23.0,105,"Allgäu Airport Express, fare on the bus","allgaeu-airport-express.de for the price, omio.com for the time"
+GRO,Barcelona,41.387,2.170,22.0,105,Sagalés 604 to Estació del Nord,"travelguide.barcelona, prices for 2027"
+HHN,Frankfurt,50.111,8.682,19.0,135,Flibco bus to the main station,omio.com
+KTW,Kraków,50.062,19.937,10.0,130,FlixBus or Infobus,omio.com and welcomepickups.com
+NYO,Stockholm,59.329,18.069,21.2,100,"Vy flygbussarna, 229 SEK",airporttransferportal.com
+PSA,Florence,43.771,11.254,14.0,95,Autostradale or Caronna bus,"welcomepickups.com, but by train it's 16.30"

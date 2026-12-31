@@ -297,6 +297,56 @@ class PlannerTest {
     }
 
     @Test
+    fun `a faraway airport serves its city, and one in between comes first`() = runTest {
+        val paris = City("par", "Paris", "FR", 48.857, 2.352, 240, 20.0, 5000)
+        val beauvais = City("bva", "Beauvais", "FR", 49.43, 2.08, 330, 20.0, 50)
+        val rouen = City("rou", "Rouen", "FR", 49.443, 1.099, 200, 20.0, 400) // as far from Beauvais as Paris is
+        fun hub(vararg cities: City) = Planner.hubs(cities.toList(), emptyList()).find { it.airport.iata == "BVA" }
+        assertEquals(listOf(paris), hub(paris)?.stops?.map { it.city })
+        assertNull(hub(rouen))
+        assertEquals(115 to 20.5, transferEstimate(hub(paris)!!.stops.single().km, "BVA").let { it.minutes.toInt() to it.pricePerPerson })
+        // Those near the airport still say where you change and how it compares with others.
+        val mixed = hub(paris, beauvais)!!
+        assertEquals(listOf(beauvais, paris), mixed.stops.map { it.city })
+        assertEquals(Triple("Beauvais", 330, false), Triple(mixed.name, mixed.rideMinutes, mixed.isFar))
+        assertEquals(listOf("Beauvais", "Paris"), mixed.stops.map { mixed.cityOf(it).name })
+        // By train, the quickest station near the airport doesn't rule out the faraway city either.
+        val slower = beauvais.copy(id = "bv2", name = "Clermont", lat = 49.38, lon = 2.41, rideMinutes = 400)
+        assertEquals(listOf(beauvais, paris), Planner.hubs(listOf(paris, slower, beauvais), emptyList(), byTrain = true).single { it.airport.iata == "BVA" }.stops.map { it.city })
+        // And those only for a faraway city don't take the place of others.
+        assertEquals("BVA", Planner.hubs(listOf(paris, rouen, BUDAPEST), emptyList()).last().airport.iata)
+        // Many cheap flights from them don't keep another one from being looked at.
+        fun candidate(from: String, start: String, price: Double, hub: City) =
+            Candidate(single(from, "OTP", FRIDAY, start, "23:00", price), Planner.hubs(listOf(hub), emptyList()).single { it.airport.iata == from })
+        val barcelona = City("bcn", "Barcelona", "ES", 41.387, 2.170, 240, 20.0, 5000)
+        val munich = City("muc", "Munich", "DE", 48.137, 11.575, 240, 20.0, 5000)
+        val cheap = listOf("BVA" to paris, "GRO" to barcelona, "FMM" to munich).flatMap { (from, hub) -> listOf("18:00", "19:00").map { candidate(from, it, 20.0, hub) } }
+        val dear = candidate("BUD", "18:00", 300.0, BUDAPEST)
+        val few = query { copy(details = 6) }
+        assertEquals(cheap.toSet(), Planner.shortlist(cheap + dear, few).toSet())
+        assertEquals(setOf(dear) + cheap, Planner.shortlists(cheap + dear, few).toSet())
+        val ground = object : GroundSource by FakeGround(emptyList()) {
+            override suspend fun reachable(city: City) = if (city == ZAGREB) listOf(paris) else emptyList()
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = listOf(bus(FRIDAY, "07:30", "11:30").copy(to = "Paris Bercy")).filter { day == FRIDAY && to == paris }
+        }
+        fun flight(start: String) = flight(FRIDAY, start, "20:00").copy(from = "BVA")
+        val trips = Planner(ground, FakeFlights(listOf(flight("15:30"), flight("17:00"))), FakeFares()).search(query { copy(delayMinutes = 45) }).trips
+        // 4 h 40 min from the bus: 45 for a delay, 115 to Beauvais and 120 there.
+        assertEquals(listOf("17:00"), trips.map { it.legs.single { leg -> leg.mode == Mode.FLIGHT }.depart.toLocalTime().toString() })
+        assertEquals("Paris", trips.single().via)
+        // Kiwi's page is short, so no question is about both kinds of airports.
+        val asked = mutableListOf<Set<Boolean>>()
+        val flights = object : FlightSource by FakeFlights(emptyList()) {
+            override suspend fun cheapest(from: List<Airport>, to: List<Airport>, q: Query, changes: Int) = emptyList<Leg>().also { if (from.none { it.iata == "ZAG" }) asked += from.map { it.iata in Airports.far }.toSet() }
+        }
+        val both = object : GroundSource by ground {
+            override suspend fun reachable(city: City) = if (city == ZAGREB) listOf(paris, BUDAPEST) else emptyList()
+        }
+        Planner(both, flights, FakeFares()).search(query())
+        assertEquals(listOf(setOf(false), setOf(true)), asked)
+    }
+
+    @Test
     fun `buses are shown while trains are looked up, and only so many are`() = runTest {
         val days = (0L..6L).map { MONDAY.plusDays(it) }
         val trains = FakeTrains(listOf(BUDAPEST, BUDAPEST.copy(id = "2", lat = 48.2, lon = 16.4)), days.map { train(it, "07:00", "11:30") }, homeOnly = false)
@@ -1422,6 +1472,18 @@ class GeoTest {
             assertTrue(iata in Airports.all && time.km in 3.0..65.0 && time.minutes in 15..120 && time.minutes % 5 == 0L, iata)
             assertTrue(abs(time.minutes - transferEstimate(time.km).minutes) >= 10, iata)
         }
+    }
+
+    @Test
+    fun `faraway airports are too far to be found around their city`() {
+        assertEquals(7, Airports.far.size)
+        for ((iata, city) in Airports.far) {
+            assertTrue(iata in Airports.all && city.km in 65.0..110.0 && city.price in 5.0..30.0 && city.minutes in 90..150 && city.minutes % 5 == 0L, iata)
+            assertEquals(Transfer(city.minutes, city.price), transferEstimate(city.km + 3, iata))
+            assertTrue(iata !in Airports.fares && iata !in Airports.times, iata)
+        }
+        // Their price is only for that city.
+        assertEquals(transferEstimate(4.0), transferEstimate(4.0, "BVA"))
     }
 
     @Test

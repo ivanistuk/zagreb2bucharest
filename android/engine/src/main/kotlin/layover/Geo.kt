@@ -74,6 +74,14 @@ object Airports {
         table("airport_times.csv") { f -> f[0] to CityTime(f[1].toDouble(), f[2].toLong()) }.groupBy({ it.first }, { it.second })
     }
 
+    /** Airports with a direct bus to a big city that's too far away to look for them around it, such as Beauvais for Paris. Checked like the [fares] and the [times]. */
+    internal val far: Map<String, FarCity> by lazy {
+        table("far_airports.csv") { f ->
+            val airport = all.getValue(f[0])
+            airport.iata to FarCity(f[1], f[2].toDouble(), f[3].toDouble(), distanceKm(airport.lat, airport.lon, f[2].toDouble(), f[3].toDouble()), f[4].toDouble(), f[5].toLong())
+        }.toMap()
+    }
+
     internal val zones: Map<String, String> = """
         AL Europe/Tirane|AM Asia/Yerevan|AT Europe/Vienna|AZ Asia/Baku|BA Europe/Sarajevo|BE Europe/Brussels
         BG Europe/Sofia|CH Europe/Zurich|CY Asia/Nicosia|CZ Europe/Prague|DE Europe/Berlin|DK Europe/Copenhagen
@@ -158,6 +166,17 @@ internal data class CityFare(override val km: Double, val price: Double) : CityW
 /** How many [minutes] it takes, with the wait. */
 internal data class CityTime(override val km: Double, val minutes: Long) : CityWay
 
+/** The city of a faraway airport, with the [price] per person of the direct bus there and how many [minutes] it takes, with the wait. */
+internal data class FarCity(val name: String, val lat: Double, val lon: Double, override val km: Double, val price: Double, val minutes: Long) : CityWay {
+    override fun covers(distance: Double) = abs(distance - km) <= SAME_CITY_KM
+
+    operator fun contains(city: City) = distanceKm(lat, lon, city.lat, city.lon) <= SAME_CITY_KM
+
+    private companion object {
+        const val SAME_CITY_KM = 10.0
+    }
+}
+
 data class Transfer(val minutes: Long, val pricePerPerson: Double)
 
 /**
@@ -166,7 +185,7 @@ data class Transfer(val minutes: Long, val pricePerPerson: Double)
  */
 fun transferEstimate(km: Double, airport: String? = null): Transfer =
     if (km < 3) Transfer(10, 0.0) // the bus stops at the airport itself
-    else Transfer(
+    else Airports.far[airport]?.takeIf { it.covers(km) }?.let { Transfer(it.minutes, it.price) } ?: Transfer(
         Airports.times[airport]?.find { it.covers(km) }?.minutes ?: (15 + 1.8 * km).roundToLong(),
         Airports.fares[airport]?.takeIf { it.covers(km) }?.price ?: (((1.5 + 0.17 * km) * 10).roundToInt() / 10.0),
     )
