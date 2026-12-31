@@ -33,6 +33,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
     private val trips = shared.trips
     private val searches = shared.searches
     private val messages = Messages(app)
+    val updates = shared.updates
     private var job: Job? = null
     private var query: Query? = null
 
@@ -404,6 +405,15 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
                 checking = false
             }
         }
+    }
+
+    /** Finds out whether there's a newer version of the app. */
+    fun checkVersion() {
+        viewModelScope.launch { updates.check() }
+    }
+
+    fun installUpdate() {
+        viewModelScope.launch { updates.install() }
     }
 
     private fun closePeriod() {

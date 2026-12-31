@@ -18,8 +18,12 @@ Wizz Air, Transitous or HŽPP.
 
 Works on Android 8 and newer. The phone asks FlixBus, Kiwi, Ryanair and Transitous directly.
 
-**Install:** build the app (see below), copy `android/app/build/outputs/apk/release/app-release.apk` to the
-phone, open it there and allow installing from that source. Install a newer build over the old one, and your settings stay.
+**Install:** open the [latest release](https://github.com/ivanistuk/zagreb2bucharest/releases/latest) on the phone, download
+the `.apk` file, open it and allow installing from that source.
+
+**Updates:** when you open the app, it asks GitHub whether there's a newer release. If so, the first screen shows what's new,
+and "Update" downloads it and hands it to Android. The first time, Android wants you to allow ZaBu to install apps, and it always
+asks before it installs. Your settings and saved trips stay. Without a connection to GitHub, the app works as usual.
 
 Google plans to restrict apps from unregistered developers worldwide in 2027. Installing over USB
 (`adb install`) stays possible, and there's a one-time "advanced flow" on the phone or a free account for
@@ -228,6 +232,7 @@ It knows no buses there, only flights and direct trains.
 **Contact for trains:** Transitous requires each app to say how its author can be reached. The app sends the
 address after `contact=` in `android/gradle.properties` with every train search. It's set to this repository.
 If you build your own version, put your own web address there. Left empty, the app is built without trains.
+If it's a repository on GitHub, that's also where the app looks for updates.
 
 **Build:** needs JDK 21 and the Android SDK. For a signed release, create your own key and
 `android/keystore.properties` first.
@@ -239,7 +244,10 @@ export JAVA_HOME=~/.jdks/temurin-21 ANDROID_HOME=~/Android/Sdk
 LIVE=1 CONTACT=<your address> ./gradlew :engine:test --tests '*LiveTest*' --rerun   # one real search
 ```
 
-Raise `versionCode` in `android/app/build.gradle.kts` for each build you install.
+**Release:** raise `versionCode` and `versionName` in `android/app/build.gradle.kts`, commit that as "Raise the version to …",
+push it and run `android/release.sh`. It runs the tests, builds the signed app and publishes it on GitHub, with the titles of the
+commits since the version before as what's new. It needs GitHub's tool `gh`, logged in once with `gh auth login`. The signing key
+stays on your computer. A debug build doesn't look for updates, because it's signed with another key.
 
 **Back up `android/layover.jks` and `android/keystore.properties` somewhere private.** Android accepts an
 update only if it's signed with the same key. Without the key you'd have to uninstall the app first,

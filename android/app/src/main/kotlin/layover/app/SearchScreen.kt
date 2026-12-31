@@ -103,6 +103,7 @@ fun SearchScreen(model: LayoverViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         now = Instant.now()
         model.checkSaved()
+        model.checkVersion()
     }
     // The sky as it is now where you start.
     val mood = remember(now, form.from) { sunAt(now, form.from?.lat ?: 46.0, form.from?.lon ?: 16.0).mood() }
@@ -137,6 +138,7 @@ private fun SearchPage(model: LayoverViewModel, scroll: ScrollState, horizon: Ho
                     Text(if (saved) "Saved trips" else "Where to?", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), style = MaterialTheme.typography.headlineLarge)
                 }
                 Column(Modifier.padding(sides).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    model.updates.release?.let { UpdatePanel(it, model.updates.progress, model.updates.problem, model::installUpdate) }
                     if (saved) {
                         SavedTrips(model)
                         Text("Where to?", style = MaterialTheme.typography.headlineMedium)

@@ -39,6 +39,9 @@ class Shared private constructor(app: Context) {
     val planner = Planner(flixbus, kiwi, ryanair, trains)
     val rechecker = Rechecker(flixbus, kiwi, ryanair, trains)
 
+    /** A debug build has another key, so Android wouldn't take a release for it. */
+    val updates = Updates(app, http, repositoryAt(BuildConfig.CONTACT).takeUnless { BuildConfig.DEBUG })
+
     val trips: SavedTrips = SavedTrips(
         store.loadTrips(),
         save = { trips ->
