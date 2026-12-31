@@ -74,6 +74,11 @@ object Airports {
         table("airport_times.csv") { f -> f[0] to CityTime(f[1].toDouble(), f[2].toLong()) }.groupBy({ it.first }, { it.second })
     }
 
+    /** The cities of the big airports, by the code of the airport, to look for trains where FlixBus doesn't go. Without those that no train reaches. Places from GeoNames (CC BY 4.0). */
+    internal val cities: Map<String, City> by lazy {
+        table("airport_cities.csv") { f -> f[0] to MoreCities.city(f[1], f[2], f[3].toDouble(), f[4].toDouble()) }.toMap()
+    }
+
     /** Airports with a direct bus to a big city that's too far away to look for them around it, such as Beauvais for Paris. Checked like the [fares] and the [times]. */
     internal val far: Map<String, FarCity> by lazy {
         table("far_airports.csv") { f ->
@@ -104,9 +109,12 @@ object MoreCities {
 
     private val all: List<Pair<City, List<String>>> by lazy {
         table("cities.csv") { f ->
-            City("$ID${f[1]}:${f[0]}", f[0], f[1], f[2].toDouble(), f[3].toDouble()) to (listOf(f[0]) + f[4].split('/')).map { " ${plain(it)} " }
+            city(f[0], f[1], f[2].toDouble(), f[3].toDouble()) to (listOf(f[0]) + f[4].split('/')).map { " ${plain(it)} " }
         }
     }
+
+    /** One that isn't from FlixBus, so its search can't be asked about it. */
+    internal fun city(name: String, country: String, lat: Double, lon: Double) = City("$ID$country:$name", name, country, lat, lon)
 
     operator fun contains(city: City): Boolean = city.id.startsWith(ID)
 

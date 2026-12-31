@@ -154,7 +154,7 @@ class Planner(
             val railFirst = railFirst()
             val railLast = railLast()
             // Best first and one after the other, as only so many are looked up.
-            suspend fun trips(candidates: List<Candidate>) = shortlist(candidates, q).also { triedByTrain += it }.flatMap { assemble(it, q, rides) }
+            suspend fun trips(candidates: List<Candidate>) = railShortlist(candidates, q).also { triedByTrain += it }.flatMap { assemble(it, q, rides) }
             straight + trips(railCandidates(q, home, away, railFirst, railLast, first + last, free + connected, notes)) +
                 trips(longer.await().filter { it.byTrain } + onRails(longer.await(), railFirst, railLast))
         }
@@ -517,8 +517,10 @@ class Planner(
 
     /** The big cities near airports that a train connects to [city], and the [goal] if it's one of them. Without a goal, it's trains to the city. */
     private suspend fun railCities(city: City, known: List<City>, goal: City?, q: Query, lastDay: LocalDate, notes: Notes): List<City> {
+        // Trains also run where FlixBus doesn't go, as from Basel to Interlaken.
         val cities = Airports.all.values.mapNotNull { a ->
             known.filter { distanceKm(it.lat, it.lon, a.lat, a.lon) <= HUB_AIRPORT_KM }.maxByOrNull { it.popularity }
+                ?: Airports.cities[a.iata]?.takeIf { distanceKm(it.lat, it.lon, city.lat, city.lon) > SAME_CITY_KM }
         }
         return notes.orEmpty(NO_TRAINS) { trains!!.reachable(city, (cities + listOfNotNull(goal)).distinctBy { it.id }, arriving = goal == null, q, lastDay) }
     }
@@ -626,7 +628,7 @@ class Planner(
 
     companion object {
         private const val HOME_AIRPORT_KM = 45.0 // airports this close belong to the city itself
-        private const val MOST_TRAIN_SEARCHES = 10
+        private const val MOST_TRAIN_SEARCHES = 20
         private const val FEW_TRIPS = 10 // with fewer, any longer way is welcome
         private const val MOST_HUBS = 25 // as many airports as fit in one search
         private const val MOST_CHANGES = 40 // cities to look for flights onward from
@@ -635,6 +637,7 @@ class Planner(
         private const val MOST_FEE = 25.0 // per person, for several flights in one booking on Kiwi
         private const val CITY_KM = 20.0 // roughly how far a city is from its airport, if it isn't known
         private const val LEAST_KM = 3.0
+        private const val SAME_CITY_KM = 10.0
         private const val MOST_KM = 110.0 // from the farthest of the [Airports.far] to its city
         private const val FAR_KM = 100.0 // farther than that, it's another city with the same name
         private const val NO_FLIGHTS = "Some flights are missing"
@@ -695,14 +698,21 @@ class Planner(
             return shortlist(near, q) + shortlist(far, q)
         }
 
+        /** The [shortlist] for trains, best first. Far more flights have a ride at both ends, and few of those work out, so the others get places of their own. */
+        internal fun railShortlist(candidates: List<Candidate>, q: Query): List<Candidate> =
+            candidates.partition { it.hubs.size < 2 }.toList().flatMap { shortlist(it, q) }.sortedWith(bestFirst(q))
+
+        /** By rough price and time. */
+        private fun bestFirst(q: Query) = compareBy<Candidate>(
+            { c -> roughly(c, q).let { (price, minutes) -> price + q.valuePerHour * minutes / 60.0 } }, { it.flight.depart })
+
         /** The best flights by rough price and time, at most a third of them through any one layover city. */
         internal fun shortlist(candidates: List<Candidate>, q: Query): List<Candidate> {
-            fun rough(c: Candidate) = roughly(c, q).let { (price, minutes) -> price + q.valuePerHour * minutes / 60.0 }
             val perGroup = mutableMapOf<String, Int>()
             // Two sources can offer the same flight: the cheaper one is enough.
             val different = candidates.sortedBy { it.flight.ownFare }
                 .distinctBy { c -> c.flight.let { listOf(c.group, it.from, it.to, it.depart.toInstant(), it.arrive.toInstant()) } }
-            return different.filter { possible(it, q) }.sortedWith(compareBy({ rough(it) }, { it.flight.depart })).filter {
+            return different.filter { possible(it, q) }.sortedWith(bestFirst(q)).filter {
                 val taken = perGroup.getOrDefault(it.group, 0)
                 (taken < maxOf(2, q.details / 3)).also { ok -> if (ok) perGroup[it.group] = taken + 1 }
             }.take(q.details)

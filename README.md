@@ -59,9 +59,12 @@ The fares are part of the app, so they need updating by hand: compare the table 
 11 December 2027, when the timetable changes, the app writes "about" with these fares too, until someone updates them.
 
 Night trains may take longer than your longest ride. Trains often show up last in a search, because
-Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 10 train searches per
+Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 20 train searches per
 trip search, and assumes that trains run alike on all workdays and on both weekend days. Its timetables reach about
 11 weeks ahead (as of December 2026). For later dates the app shows no trains and says so.
+
+Trains count from and to the cities of 211 big airports, also where FlixBus doesn't go, as from Basel to Interlaken. Those cities are in
+`android/engine/src/main/resources/layover/airport_cities.csv`.
 
 If the start or the destination has no station within about 5 km, the app takes the nearest one within about 20 km that a road
 leads to, such as Pontorson for Le Mont Saint-Michel. It adds the way between the two to the trip, with a time and a price guessed
@@ -288,6 +291,6 @@ The code is under the [MIT licence](LICENSE). That doesn't cover the data that t
 - Train times: [Transitous and its sources](https://transitous.org/sources/), including
   [OpenStreetMap](https://www.openstreetmap.org/copyright).
 - Airports: [OurAirports](https://ourairports.com/data/) (public domain), with some cities renamed.
-- Extra cities: [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), with some names changed.
+- Extra cities and the cities of big airports: [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), with some names changed.
 - Icons: Google's Material icons (Apache License 2.0).
 - Typeface: [Urbanist](https://github.com/coreyhu/Urbanist) by The Urbanist Project Authors ([SIL Open Font License](android/app/urbanist-license.txt)).

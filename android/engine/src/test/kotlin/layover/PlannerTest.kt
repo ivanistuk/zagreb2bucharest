@@ -287,6 +287,32 @@ class PlannerTest {
     }
 
     @Test
+    fun `trains also go on to where no FlixBus goes`() = runTest {
+        val interlaken = City("int", "Interlaken", "CH", 46.686, 7.863)
+        var asked = emptyList<City>()
+        val trains = object : TrainSource by FakeTrains(emptyList(), emptyList()) {
+            override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City> {
+                if (!arriving) return emptyList()
+                asked = among
+                return among.filter { it.name == "Basel" }.map { it.copy(rideMinutes = 120) }
+            }
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) =
+                listOf(train(FRIDAY, "14:00", "16:00").copy(from = "Basel SBB", to = "Interlaken Ost")).filter { day == FRIDAY && from.name == "Basel" && to == interlaken }
+        }
+        fun planner(ground: GroundSource) = Planner(ground, FakeFlights(listOf(flight(FRIDAY, "09:00", "10:30").copy(from = "ZAG", to = "BSL"))), FakeFares(), trains)
+        val trip = planner(FakeGround(emptyList())).search(query { copy(destination = interlaken) }).trips.single()
+        assertEquals("Basel" to "Interlaken Ost", trip.via to trip.legs.last().to)
+        assertTrue(asked.any { it.name == "Zurich" } && asked.distinctBy { it.id }.size == asked.size)
+        // Where FlixBus goes, too, its own city is the one that counts.
+        val basel = City("bsl", "Basel", "CH", 47.55, 7.59, 150, 20.0, 900)
+        val ground = object : GroundSource by FakeGround(emptyList()) {
+            override suspend fun reachable(city: City) = if (city == interlaken) listOf(basel) else emptyList()
+        }
+        assertEquals("Basel", planner(ground).search(query { copy(destination = interlaken) }).trips.single().via)
+        assertEquals(listOf(basel), asked.filter { it.name == "Basel" })
+    }
+
+    @Test
     fun `the destination can have its station outside, too, also without a flight`() = runTest {
         val ride = train(MONDAY, "08:00", "12:00").copy(to = "Chitila")
         val trains = FakeTrains(listOf(BUCHAREST), listOf(ride), stations = mapOf(BUCHAREST to Station(BUCHAREST.copy(name = "Chitila"), 10.0)))
@@ -325,6 +351,11 @@ class PlannerTest {
         val few = query { copy(details = 6) }
         assertEquals(cheap.toSet(), Planner.shortlist(cheap + dear, few).toSet())
         assertEquals(setOf(dear) + cheap, Planner.shortlists(cheap + dear, few).toSet())
+        // Nor do those with a train at both ends keep out one with a train at one end, but the best still come first.
+        val twoTrains = cheap.map { it.copy(rideLast = dear.rideFirst) }
+        assertEquals(twoTrains.toSet(), Planner.shortlist(twoTrains + dear, few).toSet())
+        assertEquals(twoTrains.toSet() + dear, Planner.railShortlist(listOf(dear) + twoTrains, few).toSet())
+        assertEquals(dear, Planner.railShortlist(listOf(dear) + twoTrains, few).last())
         val ground = object : GroundSource by FakeGround(emptyList()) {
             override suspend fun reachable(city: City) = if (city == ZAGREB) listOf(paris) else emptyList()
             override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = listOf(bus(FRIDAY, "07:30", "11:30").copy(to = "Paris Bercy")).filter { day == FRIDAY && to == paris }
@@ -349,14 +380,15 @@ class PlannerTest {
     @Test
     fun `buses are shown while trains are looked up, and only so many are`() = runTest {
         val days = (0L..6L).map { MONDAY.plusDays(it) }
-        val trains = FakeTrains(listOf(BUDAPEST, BUDAPEST.copy(id = "2", lat = 48.2, lon = 16.4)), days.map { train(it, "07:00", "11:30") }, homeOnly = false)
-        val flights = FakeFlights(days.flatMap { listOf(flight(it, "18:00", "19:30"), flight(it, "18:00", "19:30").copy(from = "VIE")) })
+        val cities = listOf(BUDAPEST, BUDAPEST.copy(id = "2", lat = 48.2, lon = 16.4), BUDAPEST.copy(id = "3", lat = 45.44, lon = 12.33), BUDAPEST.copy(id = "4", lat = 48.14, lon = 11.58))
+        val trains = FakeTrains(cities, days.map { train(it, "07:00", "11:30") }, homeOnly = false)
+        val flights = FakeFlights(days.flatMap { day -> listOf("BUD", "VIE", "VCE", "MUC").map { flight(day, "18:00", "19:30").copy(from = it) } })
         val early = mutableListOf<Pair<Step, List<Mode>>>()
         val result = Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), flights, FakeFares(), trains)
             .search(query(), onPartial = { found, next -> early += next to found.trips.map { it.legs.first().mode } })
         assertEquals(listOf(Step.LONGER to listOf(Mode.BUS), Step.TRAINS to listOf(Mode.BUS)), early)
-        assertEquals(10, trains.asked.size)
-        assertEquals(11, result.trips.size)
+        assertEquals(20, trains.asked.size)
+        assertEquals(21, result.trips.size)
     }
 
     @Test
@@ -529,7 +561,7 @@ class PlannerTest {
         val flights = FakeFlights(days.map { flight(it, "17:00", "21:00").copy(to = "LIS") })
         val trips = Planner(FakeGround(emptyList(), SourceException("FlixBus is busy")), flights, FakeFares(), trains).search(query { copy(destination = coimbra) }).trips
         assertTrue(trips.isNotEmpty() && trips.all { t -> t.legs.count { it.mode == Mode.TRAIN } == 2 })
-        assertTrue(trains.asked <= 10)
+        assertTrue(trains.asked <= 20)
     }
 
     @Test
@@ -1472,6 +1504,17 @@ class GeoTest {
             assertTrue(iata in Airports.all && time.km in 3.0..65.0 && time.minutes in 15..120 && time.minutes % 5 == 0L, iata)
             assertTrue(abs(time.minutes - transferEstimate(time.km).minutes) >= 10, iata)
         }
+    }
+
+    @Test
+    fun `every big airport that trains reach has a city`() {
+        assertEquals(211, Airports.cities.size)
+        for ((iata, city) in Airports.cities) {
+            val airport = Airports[iata]!!
+            assertTrue(airport.large && city.country == airport.cityCountry && city in MoreCities && distanceKm(city.lat, city.lon, airport.lat, airport.lon) <= 50, iata)
+        }
+        assertEquals(1, setOf("LHR", "LGW", "STN", "LTN").map { Airports.cities.getValue(it) }.distinct().size) // one city, so it's asked about once
+        assertNull(Airports.cities["PMI"])
     }
 
     @Test
