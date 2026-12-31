@@ -31,7 +31,13 @@ interface TrainSource {
     suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City>
 
     suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg>
+
+    /** The nearest station of a [city] that has none of its own, or null if it has one or if none is near. */
+    suspend fun stationNear(city: City): Station? = null
 }
+
+/** A station outside of a city, [km] away by road. The [place] is the city as if it were there, with the name of the station. */
+data class Station(val place: City, val km: Double)
 
 /** Couchettes start around EUR 20 above a seat on the same route. */
 private const val COUCHETTE = 20
@@ -132,16 +138,45 @@ class Transitous(
         }
     }
 
-    /** The main station of a city, or its centre if none is known. Searching from the exact spot is far quicker. */
-    private suspend fun station(city: City): Point {
-        val north = STATION_KM / 111
+    /**
+     * The main station of a city, or its centre if none is known. Searching from the exact spot is far quicker.
+     * In a town with regional trains only, all stations matter about as much, so one in the middle comes before one in the next village.
+     */
+    private suspend fun station(city: City): Point =
+        stops(city, STATION_KM).maxWithOrNull(compareBy({ it.longDistance }, { if (it.longDistance) it.importance else it.importance / (1 + it.km) }))?.let { Point(it.lat, it.lon) } ?: Point(city.lat, city.lon)
+
+    override suspend fun stationNear(city: City): Station? {
+        if (stops(city, STATION_KM).isNotEmpty()) return null
+        val nearest = stops(city, FAR_STATION_KM).minByOrNull { it.km } ?: return null
+        val km = roadKm(nearest, city) ?: return null
+        return Station(city.copy(name = nearest.name, lat = nearest.lat, lon = nearest.lon), km)
+    }
+
+    /** How far it is by bike, as Transitous has no cars. Null if there's no road, as between an island and a station on the coast. */
+    private suspend fun roadKm(from: Stop, to: City): Double? = ask("v6/plan", mapOf(
+        "fromPlace" to "${from.lat},${from.lon}", "toPlace" to "${to.lat},${to.lon}", "directModes" to "BIKE", "maxDirectTime" to "$LONGEST_BIKE",
+        "searchWindow" to "60", "numItineraries" to "1", "transitModes" to "HIGHSPEED_RAIL"), 30) { answer ->
+        answer.jsonObject.list("direct").map { it.jsonObject.list("legs") }.filter { legs -> legs.all { it.jsonObject.text("mode") in ON_ROADS } }
+            .minOfOrNull { legs -> legs.sumOf { it.jsonObject.number("distance") ?: 0.0 } / 1000 }?.takeIf { it > 0 }
+    }
+
+    /** A station [km] from the centre. */
+    private class Stop(val name: String, val lat: Double, val lon: Double, val km: Double, val longDistance: Boolean, val importance: Double)
+
+    /** The stations around the centre of a city. */
+    private suspend fun stops(city: City, km: Double): List<Stop> {
+        val north = km / 111
         val east = north / cos(Math.toRadians(city.lat))
         return ask("v6/map/stops", mapOf(
             "min" to "${city.lat - north},${city.lon + east}", "max" to "${city.lat + north},${city.lon - east}",
             "modes" to (LONG_DISTANCE + "REGIONAL_RAIL").joinToString(","), "grouped" to "true"), 30) { answer ->
-            answer.jsonArray.map { it.jsonObject }.maxWithOrNull(compareBy(
-                { stop -> stop.list("modes").any { it.jsonPrimitive.content in LONG_DISTANCE } }, { it.number("importance") ?: 0.0 },
-            ))?.let { Point(it.number("lat")!!, it.number("lon")!!) } ?: Point(city.lat, city.lon)
+            answer.jsonArray.map { it.jsonObject }.map { stop ->
+                val (lat, lon) = stop.number("lat")!! to stop.number("lon")!!
+                Stop(
+                    stop.textOrNull("name").orEmpty(), lat, lon, distanceKm(city.lat, city.lon, lat, lon),
+                    stop.list("modes").any { it.jsonPrimitive.content in LONG_DISTANCE }, stop.number("importance") ?: 0.0,
+                )
+            }
         }
     }
 
@@ -230,6 +265,9 @@ class Transitous(
 
         val LONG_DISTANCE = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL")
         const val STATION_KM = 5.0 // how far from the centre a main station may be
+        const val FAR_STATION_KM = 20.0 // and the nearest one of a place without any
+        const val LONGEST_BIKE = 5400 // seconds, which is a bit over 20 km
+        val ON_ROADS = setOf("BIKE", "WALK")
 
         const val HOURS_APART = 6
         val DEPARTURES = listOf(6, 12)

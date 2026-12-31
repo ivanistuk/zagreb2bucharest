@@ -84,8 +84,9 @@ private class FakeFares(val legs: List<Leg> = emptyList(), val others: List<Leg>
 }
 
 private class FakeTrains(
-    val cities: List<City>, val rides: List<Leg>, val homeOnly: Boolean = true, val last: LocalDate = LocalDate.MAX,
+    val cities: List<City>, val rides: List<Leg>, val homeOnly: Boolean = true, val last: LocalDate = LocalDate.MAX, val stations: Map<City, Station> = emptyMap(),
 ) : TrainSource {
+    override suspend fun stationNear(city: City) = stations[city]
     val asked = mutableListOf<LocalDate>()
     override suspend fun lastDay(q: Query) = last
     override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = if (arriving && homeOnly) emptyList() else cities
@@ -258,6 +259,41 @@ class PlannerTest {
         assertTrue(trips.all { it.estimated && it.legs.first().mode == Mode.TRAIN && it.via == "Budapest" })
         assertEquals(listOf(FRIDAY), trains.asked) // once for both flights
         assertTrue(Planner(FakeGround(emptyList()), FakeFlights(flights), FakeFares(), trains).search(query { copy(trains = false) }).trips.isEmpty())
+    }
+
+    @Test
+    fun `a place without a station takes the nearest one, with the way there`() = runTest {
+        val near = Station(ZAGREB.copy(name = "Sesvete", lat = 45.83, lon = 16.11), 8.0)
+        val ride = train(FRIDAY, "07:00", "11:30").copy(from = "Sesvete")
+        val asked = mutableListOf<City>()
+        val trains = object : TrainSource by FakeTrains(listOf(BUDAPEST), listOf(ride), stations = mapOf(ZAGREB to near)) {
+            override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = if (arriving) emptyList() else listOf(BUDAPEST).also { asked += city }
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = listOf(ride).filter { it.depart.toLocalDate() == day }.also { asked += from }
+        }
+        suspend fun search(q: Query) = Planner(FakeGround(emptyList()), FakeFlights(listOf(flight(FRIDAY, "18:00", "19:30"))), FakeFares(), trains).search(q).trips
+        val trip = search(query { copy(adults = 2) }).single()
+        assertEquals(setOf(near.place), asked.toSet())
+        assertEquals(listOf(Mode.TRANSFER, Mode.TRAIN, Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER), trip.legs.map { it.mode })
+        val way = trip.legs.first()
+        assertEquals("Zagreb to Sesvete 06:16 06:45", "${way.from} to ${way.to} ${way.depart.toLocalTime()} ${way.arrive.toLocalTime()}") // 15 minutes before the train
+        assertEquals(2 * transferEstimate(8.0).pricePerPerson, way.fare)
+        assertEquals("Budapest", trip.via)
+        // The way there counts as travelling at night, too: here it starts at 4:16.
+        val early = train(FRIDAY, "05:00", "09:30").copy(from = "Sesvete")
+        val atNight = FakeTrains(listOf(BUDAPEST), listOf(early), stations = mapOf(ZAGREB to near))
+        fun planner(trains: TrainSource) = Planner(FakeGround(emptyList()), FakeFlights(listOf(flight(FRIDAY, "18:00", "19:30"))), FakeFares(), trains)
+        assertEquals(listOf(1, 0), listOf(false, true).map { planner(atNight).search(query { copy(avoidNight = it) }).trips.size })
+        assertEquals(1, planner(FakeTrains(listOf(BUDAPEST), listOf(early))).search(query { copy(avoidNight = true) }).trips.size)
+    }
+
+    @Test
+    fun `the destination can have its station outside, too, also without a flight`() = runTest {
+        val ride = train(MONDAY, "08:00", "12:00").copy(to = "Chitila")
+        val trains = FakeTrains(listOf(BUCHAREST), listOf(ride), stations = mapOf(BUCHAREST to Station(BUCHAREST.copy(name = "Chitila"), 10.0)))
+        val trip = Planner(FakeGround(emptyList()), FakeFlights(emptyList()), FakeFares(), trains).search(query()).trips.single()
+        assertEquals(listOf("Zagreb", "Chitila"), trip.legs.map { it.from })
+        assertEquals("Bucharest" to ride.arrive, trip.legs.last().to to trip.legs.last().depart)
+        assertEquals(31.0 + transferEstimate(10.0).pricePerPerson, trip.price(false), 1e-9)
     }
 
     @Test

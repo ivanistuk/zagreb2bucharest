@@ -180,7 +180,7 @@ fun Trip.othersTitle(others: List<Trip>): String =
 fun Trip.rideTexts(): List<Pair<String, String>> = legs.mapIndexedNotNull { i, leg ->
     if (!leg.isRide) return@mapIndexedNotNull null
     val end = if (leg.arrive.toLocalDate() == leg.depart.toLocalDate()) leg.arrive.time() else leg.arrive.dayAndTime()
-    "${leg.depart.dayAndTime()}$NBSP– $end" to (if (leg.mode == Mode.TRAIN) "Train" else "Bus") + if (i == 0) " to ${leg.to}" else " from ${leg.from}"
+    "${leg.depart.dayAndTime()}$NBSP– $end" to (if (leg.mode == Mode.TRAIN) "Train" else "Bus") + if (legs.take(i).none { it.mode == Mode.FLIGHT }) " to ${leg.to}" else " from ${leg.from}"
 }
 
 /** Airlines name a city, but for these the airport matters: Bergamo is 50 km from Milan. */
@@ -194,15 +194,17 @@ private val AIRPORT_NAMES = mapOf(
 
 fun airportName(iata: String, city: String): String = AIRPORT_NAMES[iata] ?: city
 
-/** "Zagreb to ZAG airport, about 31 min, about €3" */
+/** "Zagreb to ZAG airport, about 31 min, about €3". For a place without a station, it's the way from the nearest one. */
 fun Leg.transferText(): String {
     val leaving = to in Airports.all
+    val fromAirport = from in Airports.all
     val airport = "${if (leaving) to else from} airport"
     val time = "about ${duration.short()}"
     val price = "about ${euros(fare)}" + if (byTaxi) " by taxi, as buses may not run at this hour" else ""
     return when {
         fare == 0.0 -> "Walk between the stop and the terminal at $airport, $time"
         leaving -> "$from to $airport, $time, $price"
+        !fromAirport -> "$from to $to, $time, $price" + if (byTaxi) "" else ". No train runs on this part, so look for a bus or taxi first"
         else -> "$airport to $to, $time, $price"
     }
 }
@@ -290,13 +292,13 @@ internal fun Trip.nightsBefore(i: Int): Stay? {
  */
 internal data class Chapter(val before: Int? = null, val first: Int = 0, val last: Int = -1, val flight: Int = 0)
 
-/** Leaving an airport still belongs to the flight or ride that got there, and getting to one already does to the next. */
+/** Leaving an airport or the last station still belongs to the flight or ride that got there, and getting to one already does to the next. */
 internal fun Trip.chapters(): List<Chapter> {
     val all = mutableListOf<Chapter>()
     var travelled = true
     legs.forEachIndexed { i, leg ->
         if (nightsBefore(i) != null) all += Chapter(before = i)
-        val leaving = leg.mode == Mode.TRANSFER && i > 0 && (legs[i - 1].mode == Mode.FLIGHT || legs[i - 1].isRide && legs.getOrNull(i + 1)?.mode == Mode.TRANSFER)
+        val leaving = leg.mode == Mode.TRANSFER && i > 0 && (legs[i - 1].mode == Mode.FLIGHT || legs[i - 1].isRide && (i == legs.lastIndex || legs[i + 1].mode == Mode.TRANSFER))
         val open = all.lastOrNull()?.takeIf { it.before == null && (leaving || !travelled) }
         if (open != null) all[all.lastIndex] = open.copy(last = i) else all += Chapter(first = i, last = i)
         if (leg.mode == Mode.FLIGHT) for (flight in 1 until leg.segments.size) all += Chapter(first = i, last = i, flight = flight)

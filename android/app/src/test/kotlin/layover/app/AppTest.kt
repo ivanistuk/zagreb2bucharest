@@ -259,6 +259,30 @@ class FormatTest {
     }
 
     @Test
+    fun `a place without a station is reached from the nearest one`() {
+        val flight = flight(hop("Ryanair", "OTP", "BVA", at(1, 6), at(1, 8)))
+        val toParis = Leg(Mode.TRANSFER, "BVA", "Paris", at(1, 8, 30), at(1, 10, 25), 41.0)
+        val train = Leg(Mode.TRAIN, "Paris Montparnasse", "Pontorson", at(1, 13), at(1, 17), 60.0)
+        val toMont = Leg(Mode.TRANSFER, "Pontorson", "Le Mont Saint-Michel", at(1, 17), at(1, 17, 29), 5.6)
+        assertEquals("Pontorson to Le Mont Saint-Michel, about 29 min, about €6. No train runs on this part, so look for a bus or taxi first", toMont.transferText().plain())
+        val there = Trip(listOf(flight, toParis, train, toMont), 2, listOf(Stay("Paris", 0, Duration.ofMinutes(155))))
+        // The way from the station has no picture of its own, and there's no wait for it.
+        assertEquals(listOf(Chapter(first = 0, last = 1), Chapter(first = 2, last = 3)), there.chapters())
+        assertNull(there.pauseBefore(3))
+        assertEquals("via Paris", there.route().plain())
+        assertEquals(listOf("Train from Paris Montparnasse"), there.rideTexts().map { it.second })
+        val back = Trip(
+            listOf(
+                toMont.copy(from = "Le Mont Saint-Michel", to = "Pontorson"), train.copy(from = "Pontorson", to = "Paris Montparnasse", depart = at(1, 17, 44), arrive = at(1, 21)),
+                toParis.copy(from = "Paris", to = "BVA", depart = at(2, 4), arrive = at(2, 5)), flight.copy(from = "BVA", to = "OTP", depart = at(2, 6), arrive = at(2, 10)),
+            ), 2, listOf(Stay("Paris", 1, Duration.ofHours(7))),
+        )
+        assertEquals(listOf(Chapter(first = 0, last = 1), Chapter(before = 2), Chapter(first = 2, last = 3)), back.chapters())
+        assertEquals("15 min until the train", back.pauseBefore(1)?.plain())
+        assertEquals(listOf("Train to Paris Montparnasse"), back.rideTexts().map { it.second })
+    }
+
+    @Test
     fun `pauses say what the time is for`() {
         val bus = Leg(Mode.BUS, "Zagreb", "Budapest", at(1, 7), at(1, 12), 17.0)
         val move = Leg(Mode.TRANSFER, "Budapest", "BUD", at(2, 15, 15), at(2, 16), 5.0)

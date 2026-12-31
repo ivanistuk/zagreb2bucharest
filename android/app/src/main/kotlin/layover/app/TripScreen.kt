@@ -267,7 +267,7 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
                     val goesOn = i == chapter.first && chapter.flight > 0
                     if (i > 0 && !goesOn && trip.nightsBefore(i) == null) trip.pauseBefore(i)?.let { note(it) }
                     if (leg.mode == Mode.TRANSFER) {
-                        Transfer(leg, timed = i > 0 && leg.from !in Airports.all)
+                        Transfer(leg, timed = i in 1 until trip.legs.lastIndex && leg.from !in Airports.all)
                         continue
                     }
                     val hops = leg.hops()
@@ -319,7 +319,7 @@ private fun Night(trip: Trip, i: Int, mood: Mood, sides: PaddingValues, now: Ins
     }
 }
 
-/** The way to or from an airport, with when to leave if it's [timed]. */
+/** The way to or from an airport or a station outside of the place, with when to leave if it's [timed]. */
 @Composable
 private fun Transfer(leg: Leg, timed: Boolean) {
     val icon = if (leg.byTaxi) R.drawable.ic_taxi else if (leg.fare > 0) R.drawable.ic_bus else R.drawable.ic_walk

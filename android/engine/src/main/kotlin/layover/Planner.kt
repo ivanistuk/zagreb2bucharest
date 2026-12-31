@@ -92,8 +92,13 @@ class Planner(
         val nearAway = async { notes.orEmpty(NO_BUSES) { ground.reachable(q.destination) } }
         val withTrains = trains != null && q.trains
         val lastTrains = async { if (withTrains) lastTrainDay(q, notes) else null }
-        val railHome = async { lastTrains.await()?.let { railCities(q.origin, nearHome.await(), arriving = false, q, it, notes) }.orEmpty() }
-        val railAway = async { lastTrains.await()?.let { railCities(q.destination, nearAway.await(), arriving = true, q, it, notes) }.orEmpty() }
+        // A small place may have its station a few kilometres away.
+        val stations = async { if (lastTrains.await() == null) emptyMap() else stationsNear(listOf(q.origin, q.destination), notes) }
+        suspend fun City.atStation() = stations.await()[id]?.place ?: this
+        val railHome = async { lastTrains.await()?.let { railCities(q.origin.atStation(), nearHome.await(), q.destination.atStation(), q, it, notes) }.orEmpty() }
+        val railAway = async { lastTrains.await()?.let { railCities(q.destination.atStation(), nearAway.await(), null, q, it, notes) }.orEmpty() }
+        suspend fun railFirst() = hubs(railHome.await().filter { it.id != q.destination.id }, home + away, byTrain = true)
+        suspend fun railLast() = hubs(railAway.await(), home + away, byTrain = true)
         fun List<City>.near() = filter { it.rideMinutes <= q.maxRideHours * 60 }
         val first = hubs(nearHome.await().near(), home + away)
         val last = hubs(nearAway.await().near(), home + away)
@@ -103,7 +108,7 @@ class Planner(
         val candidates = candidates(q, home, away, first, last, notes, halves)
 
         onStep(Step.BUSES)
-        val rides = Rides(q, lastTrains, notes)
+        val rides = Rides(q, lastTrains, stations, notes)
         // Flights that need no bus don't take the place of others.
         val (free, connected) = candidates.filter { it.flight.leavesTime(q) }.partition { it.hubs.isEmpty() }
         val best = (shortlist(free, q) + bestOfEachDay(free, q)).distinct() + shortlist(connected, q)
@@ -116,8 +121,8 @@ class Planner(
             val found = firstRound.await()
             goOn(Step.LONGER, found)
             // Without any buses, trains have to do.
-            val from = first.ifEmpty { hubs(railHome.await(), home + away, byTrain = true) }
-            val to = last.ifEmpty { hubs(railAway.await(), home + away, byTrain = true) }
+            val from = first.ifEmpty { railFirst() }
+            val to = last.ifEmpty { railLast() }
             longerWays(q, home, away, from, to, notes)
         }
         val longer = async {
@@ -133,8 +138,8 @@ class Planner(
             // Trains run alike on most days, and their prices are mostly guesses, so a few days are enough.
             val direct = railHome.await().any { it.id == q.destination.id } && q.minNights == 0
             val straight = if (direct) q.days.take(3).flatMap { rides.straight(it, byTrain = true) } else emptyList()
-            val railFirst = hubs(railHome.await(), home + away, byTrain = true)
-            val railLast = hubs(railAway.await(), home + away, byTrain = true)
+            val railFirst = railFirst()
+            val railLast = railLast()
             // Best first and one after the other, as only so many are looked up.
             suspend fun trips(candidates: List<Candidate>) = shortlist(candidates, q).also { triedByTrain += it }.flatMap { assemble(it, q, rides) }
             straight + trips(railCandidates(q, home, away, railFirst, railLast, first + last, free + connected, notes)) +
@@ -491,28 +496,49 @@ class Planner(
         return last.takeIf { it >= q.start }
     }
 
-    /** The big cities near airports that a train connects to [city], and the destination if it's one of them. */
-    private suspend fun railCities(city: City, known: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate, notes: Notes): List<City> {
+    /** The stations of those [cities] that have none of their own, by the ID of the city. */
+    private suspend fun stationsNear(cities: List<City>, notes: Notes): Map<String, Station> =
+        cities.flatMap { city -> notes.orEmpty(NO_TRAINS) { listOfNotNull(trains!!.stationNear(city)?.let { city.id to it }) } }.toMap()
+
+    /** The big cities near airports that a train connects to [city], and the [goal] if it's one of them. Without a goal, it's trains to the city. */
+    private suspend fun railCities(city: City, known: List<City>, goal: City?, q: Query, lastDay: LocalDate, notes: Notes): List<City> {
         val cities = Airports.all.values.mapNotNull { a ->
             known.filter { distanceKm(it.lat, it.lon, a.lat, a.lon) <= HUB_AIRPORT_KM }.maxByOrNull { it.popularity }
         }
-        val goal = if (arriving) emptyList() else listOf(q.destination)
-        return notes.orEmpty(NO_TRAINS) { trains!!.reachable(city, (cities + goal).distinctBy { it.id }, arriving, q, lastDay) }
+        return notes.orEmpty(NO_TRAINS) { trains!!.reachable(city, (cities + listOfNotNull(goal)).distinctBy { it.id }, arriving = goal == null, q, lastDay) }
     }
 
     /** Buses and trains that suit the longest ride. */
-    private inner class Rides(private val q: Query, private val lastTrains: Deferred<LocalDate?>, private val notes: Notes, private val all: Rides? = null) {
+    private inner class Rides(
+        private val q: Query, private val lastTrains: Deferred<LocalDate?>, private val stations: Deferred<Map<String, Station>>, private val notes: Notes, private val all: Rides? = null,
+    ) {
         private val byBus: MutableMap<List<Any>, List<Leg>> = all?.byBus ?: ConcurrentHashMap()
         private val byTrain: MutableMap<List<Any>, List<Leg>> = all?.byTrain ?: mutableMapOf()
 
         /** The same without looking up any more trains. */
-        val known: Rides get() = Rides(q, lastTrains, notes, this)
+        val known: Rides get() = Rides(q, lastTrains, stations, notes, this)
 
         private val timetables = mutableMapOf<List<Any>, Pair<LocalDate, List<Leg>>>()
 
         /** The trips, or [part]s of one, that [make] builds from the rides of a day. */
-        suspend fun trips(from: City, to: City, day: LocalDate, byTrain: Boolean, part: Boolean, make: (Leg) -> Trip?): List<Trip> =
-            if (byTrain && !promising(from, to, day, part, make)) emptyList() else get(from, to, day, byTrain).mapNotNull(make)
+        suspend fun trips(from: City, to: City, day: LocalDate, byTrain: Boolean, part: Boolean, make: (Leg) -> Trip?): List<Trip> {
+            val whole = if (byTrain) withStations(from, to, make) else make
+            return if (byTrain && !promising(from, to, day, part, whole)) emptyList() else get(from, to, day, byTrain).mapNotNull(whole)
+        }
+
+        /** Adds the ways to and from stations outside of the start and the destination to what [make] builds. */
+        private suspend fun withStations(from: City, to: City, make: (Leg) -> Trip?): (Leg) -> Trip? {
+            val first = stations.await()[q.origin.id]?.takeIf { from.id == q.origin.id }
+            val last = stations.await()[q.destination.id]?.takeIf { to.id == q.destination.id }
+            if (first == null && last == null) return make
+            return { ride ->
+                make(ride)?.let { trip ->
+                    val before = first?.let { transfer(q.origin.name, ride.from, ride.depart.minusMinutes(BEFORE_RIDE + transferEstimate(it.km).minutes), it.km, q) }
+                    val after = last?.let { transfer(ride.to, q.destination.name, ride.arrive, it.km, q) }
+                    trip.copy(legs = listOfNotNull(before) + trip.legs + listOfNotNull(after))
+                }
+            }
+        }
 
         /** Trains run alike on most days, so one workday and one weekend day show which others are worth a search. */
         private fun promising(from: City, to: City, day: LocalDate, part: Boolean, make: (Leg) -> Trip?): Boolean {
@@ -535,8 +561,10 @@ class Planner(
             return byBus[key] ?: notes.orEmpty("Some buses are missing") { ground.rides(from, to, day, q.adults) }.also { byBus[key] = it }
         }
 
-        suspend fun straight(day: LocalDate, byTrain: Boolean): List<Trip> =
-            get(q.origin, q.destination, day, byTrain).map { Trip(listOf(it), q.adults) }
+        suspend fun straight(day: LocalDate, byTrain: Boolean): List<Trip> {
+            val alone = { ride: Leg -> Trip(listOf(ride), q.adults) }
+            return get(q.origin, q.destination, day, byTrain).mapNotNull(if (byTrain) withStations(q.origin, q.destination, alone) else alone)
+        }
 
         /** Transitous answers slowly after a few searches, so there's a limit to how many are worth the wait. */
         private suspend fun trains(from: City, to: City, day: LocalDate): List<Leg> {
@@ -544,7 +572,8 @@ class Planner(
             byTrain[key]?.let { return it }
             if (all != null) return emptyList()
             if (byTrain.size >= MOST_TRAIN_SEARCHES || lastTrains.await().let { it == null || day > it }) return emptyList()
-            return notes.orEmpty("Some trains are missing") { trains!!.rides(from, to, day, q.adults) }.also {
+            val near = stations.await()
+            return notes.orEmpty("Some trains are missing") { trains!!.rides(near[from.id]?.place ?: from, near[to.id]?.place ?: to, day, q.adults) }.also {
                 byTrain[key] = it
                 timetables.putIfAbsent(timetable(from, to, day), day to it)
             }

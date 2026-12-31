@@ -63,6 +63,10 @@ Transitous, a volunteer project, answers slowly when asked a lot. The app makes 
 trip search, and assumes that trains run alike on all workdays and on both weekend days. Its timetables reach about
 11 weeks ahead (as of December 2026). For later dates the app shows no trains and says so.
 
+If the start or the destination has no station within about 5 km, the app takes the nearest one within about 20 km that a road
+leads to, such as Pontorson for Le Mont Saint-Michel. It adds the way between the two to the trip, with a time and a price guessed
+from the distance. It doesn't know whether a bus runs there, so look for one, or for a taxi, before you book.
+
 **No night travel** leaves out trips that are on the move between 1:00 and 5:00 local time: buses, trains,
 flights and the way to or from an airport. Staying overnight in a city on the way is still fine.
 

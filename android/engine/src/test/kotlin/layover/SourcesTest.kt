@@ -479,7 +479,7 @@ class TransitousTest {
     private val munich = City("muc", "Munich", "DE", 48.140, 11.558)
     private var asked = mutableListOf<HttpUrl>()
 
-    private fun transitous(today: LocalDate = LocalDate.of(2026, 12, 24), answer: (HttpUrl) -> String): Transitous {
+    private fun transitous(today: LocalDate = LocalDate.of(2026, 12, 24), stops: (HttpUrl) -> String = ::stops, answer: (HttpUrl) -> String): Transitous {
         val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             synchronized(asked) { asked += chain.request().url }
             assertEquals("layover/1 (+https://example.com)", chain.request().header("User-Agent"))
@@ -520,6 +520,47 @@ class TransitousTest {
         assertEquals("07:09 to 11:33", "${leg.depart.toLocalTime()} to ${leg.arrive.toLocalTime()}")
         val plan = asked.single { it.encodedPath.endsWith("/plan") }
         assertEquals(ZAG.lat + 0.009, plan.queryParameter("fromPlace")!!.substringBefore(",").toDouble(), 1e-6) // the main station
+    }
+
+    @Test
+    fun `a town's own station comes before one in the next village`() = runBlocking {
+        val fuessen = City("fue", "Füssen", "DE", 47.570, 10.700)
+        fun stop(name: String, lat: Double, lon: Double, importance: Double, mode: String = "REGIONAL_RAIL") = """{"name":"$name","lat":$lat,"lon":$lon,"importance":$importance,"modes":["$mode"]}"""
+        val village = stop("Musau", 47.540, 10.670, 0.0007)
+        suspend fun from(vararg stops: String): Double {
+            asked.clear()
+            transitous(stops = { stops.joinToString(",", "[", "]") }) { plan() }.rides(fuessen, graz, START, 1)
+            return asked.single { it.encodedPath.endsWith("/plan") }.queryParameter("fromPlace")!!.substringBefore(",").toDouble()
+        }
+        assertEquals(47.569, from(village, stop("Füssen", 47.569, 10.697, 0.0006)))
+        // One with long-distance trains still comes first, and in a big city, the busiest of those.
+        assertEquals(47.540, from(stop("Main", 47.540, 10.670, 0.0001, "LONG_DISTANCE"), stop("Füssen", 47.569, 10.697, 0.0006)))
+        assertEquals(47.540, from(stop("Main", 47.540, 10.670, 0.02, "LONG_DISTANCE"), stop("Centre", 47.569, 10.697, 0.01, "LONG_DISTANCE")))
+    }
+
+    @Test
+    fun `a place without a station has the nearest one that a road leads to`() = runBlocking {
+        val mont = City("mont", "Le Mont Saint-Michel", "FR", 48.614, -1.510)
+        fun stop(name: String, lat: Double, importance: Double) = """{"name":"$name","lat":$lat,"lon":-1.507,"importance":$importance,"modes":["REGIONAL_RAIL"]}"""
+        suspend fun near(road: String, vararg stops: String): Station? {
+            asked.clear()
+            return transitous(stops = { url ->
+                val south = url.queryParameter("min")!!.substringBefore(",").toDouble()
+                stops.filter { it.substringAfter("\"lat\":").substringBefore(",").toDouble() > south }.joinToString(",", "[", "]")
+            }) { """{"itineraries":[],"direct":[$road]}""" }.stationNear(mont)
+        }
+        val road = """{"legs":[{"mode":"BIKE","distance":7840.0}]}"""
+        val far = arrayOf(stop("Avranches", 48.50, 0.9), stop("Pontorson", 48.5527, 0.1))
+        val station = near(road, *far)!!
+        assertEquals(listOf("Pontorson", "mont", "48.5527", "7.84"), listOf(station.place.name, station.place.id, "${station.place.lat}", "${station.km}"))
+        assertEquals(1, asked.count { it.encodedPath.endsWith("/plan") })
+        // Across water, there's none. And a ferry isn't a road.
+        assertNull(near("", *far))
+        assertNull(near("""{"legs":[{"mode":"BIKE","distance":900.0},{"mode":"FERRY","distance":9000.0}]}""", *far))
+        // With a station of its own, there's nothing to look for.
+        assertNull(near(road, stop("Mont", 48.60, 0.1), *far))
+        assertEquals(1, asked.size)
+        assertNull(near(road))
     }
 
     private suspend fun ride(from: City, to: City, adults: Int = 1, daysAhead: Long = 30, changes: Int = 0, start: String = "01T06:09", end: String = "01T10:33"): Leg {
