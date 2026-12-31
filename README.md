@@ -64,8 +64,13 @@ The fares are part of the app, so they need updating by hand: compare the table 
 
 Night trains may take longer than your longest ride. Trains often show up last in a search, because
 Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 20 train searches per
-trip search, and assumes that trains run alike on all workdays and on both weekend days. Its timetables reach about
-11 weeks ahead (as of December 2026). For later dates the app shows no trains and says so.
+trip search, and assumes that trains run alike on all workdays and on both weekend days.
+
+**Expected trains:** Transitous has timetables for about 11 weeks ahead (as of December 2026), but cheap flights are often sold earlier. For
+later dates the app shows the trains of the same weekday in the last week with a timetable, and says that they aren't confirmed yet. It takes
+the trains of a Sunday for holidays that most countries share. That works well as long as the yearly timetable stays the same: in the French
+railway's data, 335 of 340 trains on five routes ran the same way on Wednesdays from a week to three months later. For dates after the
+change in December, the app shows no trains and says when to search again.
 
 Trains count from and to the cities of 211 big airports, also where FlixBus doesn't go, as from Basel to Interlaken. Those cities are in
 `android/engine/src/main/resources/layover/airport_cities.csv`.
@@ -121,7 +126,7 @@ A recent search only names its dates and what else is different from the options
 in its app if you have it, with the city, the dates and the number of people filled in.
 
 **Time at the airport** before a flight is 2 hours, unless you choose another time from 1 to 3 hours. After a bus or
-train, the app adds 45 minutes in case it's late.
+train, the app adds 45 minutes in case it's late, and 30 more if the train is only expected.
 
 **Tight trips** leave less time than that: at least 1 hour to change between two flights at the same airport, or up to
 30 minutes less before a flight, but never less than 1 hour. The app lists the best three of them separately, and only
@@ -158,7 +163,8 @@ keeps the lowest, the highest and the last price. Days without a check are missi
 **Moved buses and flights:** if the bus or a flight of a saved trip has a new time, the app says so and shows the trip with that time. It also says
 if you'd probably miss what comes next, because less than an hour is left for a flight or less than 15 minutes for a bus or train. It finds a flight by its number,
 as long as it's still on the same day, and a bus by the ID that FlixBus gives each ride. If that ID is gone and no other bus leaves the
-same stop at the same time, the app says that the bus isn't for sale any more. New times of trains aren't noticed.
+same stop at the same time, the app says that the bus isn't for sale any more. New times of trains aren't noticed, except
+those that an expected train gets once its timetable is out. The app then says so, or that the train isn't in the timetable.
 
 **Price messages for a trip:** "Tell me about changes" below the journey of a saved trip turns on notifications for that trip. The phone
 then checks it about once a day, also while the app is closed, and tells you if the price is at least €5 higher or lower than

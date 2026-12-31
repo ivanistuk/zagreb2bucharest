@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -90,7 +91,13 @@ private class FakeTrains(
     val asked = mutableListOf<LocalDate>()
     override suspend fun lastDay(q: Query) = last
     override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = if (arriving && homeOnly) emptyList() else cities
-    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = rides.filter { it.depart.toLocalDate() == day }.also { asked += day; delay(1000) }
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate): List<Leg> {
+        asked += like
+        delay(1000)
+        val later = ChronoUnit.DAYS.between(like, day)
+        val found = rides.filter { it.depart.toLocalDate() == like }
+        return if (later == 0L) found else found.map { it.copy(depart = it.depart.plusDays(later), arrive = it.arrive.plusDays(later), timesFrom = like) }
+    }
 }
 
 private suspend fun search(rides: List<Leg>, flights: List<Leg>, fares: List<Leg> = emptyList(), q: Query = query()) =
@@ -268,7 +275,7 @@ class PlannerTest {
         val asked = mutableListOf<City>()
         val trains = object : TrainSource by FakeTrains(listOf(BUDAPEST), listOf(ride), stations = mapOf(ZAGREB to near)) {
             override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = if (arriving) emptyList() else listOf(BUDAPEST).also { asked += city }
-            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) = listOf(ride).filter { it.depart.toLocalDate() == day }.also { asked += from }
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate) = listOf(ride).filter { it.depart.toLocalDate() == day }.also { asked += from }
         }
         suspend fun search(q: Query) = Planner(FakeGround(emptyList()), FakeFlights(listOf(flight(FRIDAY, "18:00", "19:30"))), FakeFares(), trains).search(q).trips
         val trip = search(query { copy(adults = 2) }).single()
@@ -296,7 +303,7 @@ class PlannerTest {
                 asked = among
                 return among.filter { it.name == "Basel" }.map { it.copy(rideMinutes = 120) }
             }
-            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int) =
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate) =
                 listOf(train(FRIDAY, "14:00", "16:00").copy(from = "Basel SBB", to = "Interlaken Ost")).filter { day == FRIDAY && from.name == "Basel" && to == interlaken }
         }
         fun planner(ground: GroundSource) = Planner(ground, FakeFlights(listOf(flight(FRIDAY, "09:00", "10:30").copy(from = "ZAG", to = "BSL"))), FakeFares(), trains)
@@ -392,21 +399,61 @@ class PlannerTest {
     }
 
     @Test
-    fun `days without a train timetable are named and not looked up`() = runTest {
+    fun `on days without a train timetable, trains are expected to run as in the week before`() = runTest {
         val days = (0L..6L).map { MONDAY.plusDays(it) }
         suspend fun search(last: LocalDate): Pair<FakeTrains, Result> {
-            val trains = FakeTrains(listOf(BUDAPEST), days.map { train(it, "07:00", "11:30") }, last = last)
-            return trains to Planner(FakeGround(listOf(bus(FRIDAY, "07:30", "12:20"))), FakeFlights(days.map { flight(it, "18:00", "19:30") }), FakeFares(), trains).search(query())
+            val trains = FakeTrains(listOf(BUDAPEST), (-21L..6L).map { train(MONDAY.plusDays(it), "07:00", "11:30") }, last = last)
+            return trains to Planner(FakeGround(emptyList()), FakeFlights(days.map { flight(it, "18:00", "19:30") }), FakeFares(), trains).search(query())
         }
+        fun Result.byDay() = trips.sortedBy { it.depart }.map { trip -> trip.depart.toLocalDate() to trip.legs.first().timesFrom }
         val (some, partly) = search(MONDAY.plusDays(1))
-        assertEquals(days.take(2), some.asked.sorted())
-        assertEquals(listOf(Mode.BUS, Mode.TRAIN, Mode.TRAIN), partly.trips.map { it.legs.first().mode }.sorted())
-        assertEquals(listOf("Trains after 5 January 2027 are missing: Transitous doesn't have their timetables yet."), partly.notes)
-        val (none, busOnly) = search(MONDAY.minusDays(1))
-        assertEquals(emptyList(), none.asked)
-        assertEquals(listOf(Mode.BUS), busOnly.trips.map { it.legs.first().mode })
-        assertEquals(listOf("Trains after 3 January 2027 are missing: Transitous doesn't have their timetables yet."), busOnly.notes)
-        assertEquals(emptyList(), search(days.last()).second.notes)
+        val before = listOf(null, null, MONDAY.minusDays(5), MONDAY.minusDays(4), FRIDAY.minusDays(21), MONDAY.minusDays(2), MONDAY.minusDays(1)) // Friday was New Year's Day, and Christmas before that
+        assertEquals(days.zip(before), partly.byDay())
+        assertEquals(days.zip(before).map { (day, like) -> like ?: day }.sorted(), some.asked.sorted())
+        assertEquals(listOf(false, false, true, true, true, true, true), partly.trips.sortedBy { it.depart }.map { it.expected })
+        assertEquals(listOf("Trains after 5 January 2027 are only expected. Their timetables aren't out yet, so they're shown as they run in the week before."), partly.notes)
+        assertEquals(7, search(MONDAY.minusDays(1)).second.trips.count { it.expected })
+        val (_, all) = search(days.last())
+        assertEquals(days.map { it to null } to emptyList(), all.byDay() to all.notes)
+    }
+
+    @Test
+    fun `several weeks share the timetable of one`() = runTest {
+        val weeks = (0L..40L).map { MONDAY.plusWeeks(it) }
+        val trains = FakeTrains(listOf(BUDAPEST), listOf(train(MONDAY, "07:00", "11:30")), last = MONDAY)
+        val trips = Planner(FakeGround(emptyList()), FakeFlights(weeks.map { flight(it, "18:00", "19:30") }), FakeFares(), trains)
+            .search(query { copy(end = weeks.last().plusDays(1), details = 200) }).trips
+        assertEquals(weeks.filter { it != easter(2027).plusDays(1) }, trips.map { it.depart.toLocalDate() }.sorted()) // more than there may be searches
+    }
+
+    @Test
+    fun `an expected train leaves half an hour more for the flight`() = runTest {
+        suspend fun search(last: LocalDate, minutes: Long): Result {
+            val start = at(FRIDAY, "13:30").plusMinutes(minutes)
+            val flight = flight(FRIDAY, "18:00", "19:30").copy(depart = start, arrive = start.plusMinutes(90))
+            return Planner(FakeGround(emptyList()), FakeFlights(listOf(flight)), FakeFares(), FakeTrains(listOf(BUDAPEST), listOf(-21L, 0L).map { train(FRIDAY.plusDays(it), "07:00", "11:30") }, last = last)).search(query())
+        }
+        suspend fun first(last: LocalDate) = (0L..180L step 5).first { search(last, it).trips.isNotEmpty() }
+        val (known, expected) = first(FRIDAY) to first(MONDAY)
+        assertEquals(known + 30, expected)
+        // With less time than that, it's not even one of the tight trips.
+        assertEquals(1 to 0, search(FRIDAY, known - 10).tight.size to search(MONDAY, expected - 10).tight.size)
+    }
+
+    @Test
+    fun `the new timetable in December can't be foreseen`() = runTest {
+        val last = LocalDate.of(2027, 3, 20)
+        val now = LocalDate.of(2026, 12, 31).atTime(12, 0).atZone(CET).toInstant()
+        suspend fun notes(start: LocalDate, change: Query.() -> Query = { this }): List<String> {
+            val flights = FakeFlights((0L..6L).map { flight(start.plusDays(it), "18:00", "19:30") })
+            return Planner(FakeGround(emptyList()), flights, FakeFares(), FakeTrains(listOf(BUDAPEST), emptyList(), last = last))
+                .search(query { copy(start = start, end = start.plusDays(6), now = now, avoidNight = true).change() }).notes
+        }
+        // Nothing that you could change in the search would help, so there's no advice.
+        val missing = "are missing: Transitous doesn't have the new yearly timetable yet."
+        assertEquals(listOf("Trains on these dates $missing Search again from about 30 September 2027."), notes(LocalDate.of(2027, 12, 20)))
+        assertEquals("Trains after 11 December 2027 $missing", notes(LocalDate.of(2027, 12, 8)) { copy(now = Instant.MIN) }.last())
+        assertEquals(listOf("Nothing fits without travelling at night. Try allowing it, a longer ride or a night on the way."), notes(LocalDate.of(2027, 4, 5)))
     }
 
     @Test
@@ -550,7 +597,7 @@ class PlannerTest {
             var asked = 0
             override suspend fun lastDay(q: Query) = q.end
             override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = listOf(if (arriving) lisbon else BUDAPEST)
-            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> {
+            override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate): List<Leg> {
                 assertEquals(1, ++running)
                 asked++
                 delay(1000)
@@ -1117,6 +1164,21 @@ class RecheckTest {
         assertEquals(trip(bus.copy(seats = Seats(4)), transfer, tickets.copy(tickets = listOf(there.copy(seats = Seats(3, 10.0)), onward))), counted)
         val alone = direct.copy(carrier = "Ryanair", fare = 40.0)
         assertEquals(trip(alone.copy(seats = Seats(3, 10.0))), finder.withSeats(trip(alone), false, since))
+    }
+
+    @Test
+    fun `an expected train gets its times once they're in the timetable`() = runTest {
+        val train = bus.copy(mode = Mode.TRAIN, timesFrom = FRIDAY.minusDays(21))
+        val before = Trip(listOf(train, transfer, direct), 2)
+        suspend fun check(now: Leg?): Recheck {
+            val trains = object : TrainSource by FakeTrains(emptyList(), emptyList()) { override suspend fun again(ride: Leg, adults: Int) = if (ride == train) now else ride }
+            return Rechecker(FakeGround(emptyList()), FakeFlights(emptyList(), offer = Offer(35.0, "new")), FakeFares(), trains).check(before, cabinBag = false, since)
+        }
+        val later = train.copy(depart = train.depart.plusMinutes(10), arrive = train.arrive.plusMinutes(10), timesFrom = null)
+        assertEquals(true to later, check(train).trip.expected to check(later).trip.legs.first())
+        assertEquals(transfer.depart.plusMinutes(10), check(later).trip.legs[1].depart)
+        assertEquals(train, check(null).missing)
+        assertEquals(before, Json.decodeFromString<Trip>(Json.encodeToString(Trip.serializer(), before)))
     }
 
     @Test

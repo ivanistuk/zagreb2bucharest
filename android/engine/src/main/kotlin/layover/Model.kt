@@ -63,11 +63,16 @@ data class Leg(
     val tickets: List<Leg> = emptyList(),
     /** The same flights in one booking, if a price for that is known. */
     val together: Offer? = null,
-    /** What FlixBus knows a bus by, between these stops. It tells where the bus went if it's moved. */
+    /** What FlixBus knows a bus by, between these stops. It tells where the bus went if it's moved. For a train that's only [expected], it's where to look for it again. */
     val id: String = "",
     /** Null if there are enough of them at this price, or if it isn't known. For a flight, only a [Rechecker] finds that out. */
     val seats: Seats? = null,
+    /** The day that a train has its times from, if there's no timetable yet for its own. */
+    val timesFrom: LocalDate? = null,
 ) {
+    /** Only a train that probably runs like this. */
+    val expected: Boolean get() = timesFrom != null
+
     val duration: Duration get() = Duration.between(depart, arrive)
 
     /** The part of a ride that counts towards the longest one you accept: all but the night train. */
@@ -128,6 +133,9 @@ data class Trip(val legs: List<Leg>, val adults: Int, val stays: List<Stay> = em
     val shortNights: List<Stay> get() = stays.filter { it.nights > 0 && !it.isVisit }
 
     val byTrain: Boolean get() = legs.any { it.mode == Mode.TRAIN }
+
+    /** Whether it counts on a train that isn't in a timetable yet. */
+    val expected: Boolean get() = legs.any { it.expected }
 
     /** The rides and flights, to tell whether two trips are the same apart from getting to and from airports. */
     internal val rides: List<Any>
@@ -241,6 +249,9 @@ data class Query(
     /** The same if the next flight may leave from another airport. The bus or train there can be late, too. */
     fun changeMinutes(from: String, to: String): Long = changeMinutes(from) + if (from == to) 0 else wayBetween(from, to).minutes + delayMinutes
 
+    /** The slack after a [ride] that a flight follows. A train that isn't in a timetable yet may turn out to run a bit later. */
+    fun slackAfter(ride: Leg): Long = delayMinutes + if (ride.expected) UNCERTAIN else 0
+
     /** The same search for trips that only just miss it: with less time at airports and between flights. */
     val tight: Query
         get() = copy(
@@ -267,6 +278,7 @@ data class Query(
         /** Time to get to the next flight with [airportMinutes] before it, and still be fine if the first one is a bit late. */
         fun timeToChange(airportMinutes: Long, inUk: Boolean = false): Long = airportMinutes + FLIGHT_DELAY + if (inUk) UK_BORDER else 0
 
+        private const val UNCERTAIN = 30L
         private const val LEAST_AT_AIRPORT = 60L
         private const val LESS_AT_AIRPORT = 30L
     }

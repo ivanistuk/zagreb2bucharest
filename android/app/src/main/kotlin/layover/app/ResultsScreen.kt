@@ -324,6 +324,7 @@ private fun TripCard(trip: Trip, club: Boolean, seats: Seats?, saved: String?, o
             if (others != null) Text(others, style = MaterialTheme.typography.bodySmall, color = muted)
             if (trip.squeezes.isNotEmpty() && trip.nights > 0) Text("${trip.nightsText()}, lodging not included", style = MaterialTheme.typography.bodySmall, color = muted)
             trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            trip.expectedText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             if (seats != null) SeatsLeft(seats)
             trip.squeezes.forEach { Text(it.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             trip.bookingText(club)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
@@ -345,7 +346,7 @@ private fun TripRow(trip: Trip, club: Boolean, saved: String?, first: Boolean, l
                 Text(trip.whenText(), style = MaterialTheme.typography.titleMedium)
                 if (saved != null) SavedMark(saved)
                 Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
-                trip.shortNightsText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+                listOfNotNull(trip.shortNightsText(), trip.expectedText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             }
             Column(horizontalAlignment = Alignment.End) {
                 PriceText(trip, club, MaterialTheme.typography.titleLarge)

@@ -20,6 +20,7 @@ class Rechecker(
     private val ground: GroundSource,
     private val flights: FlightSource,
     private val fares: FareFinder,
+    private val trains: TrainSource? = null,
     private val today: () -> LocalDate = LocalDate::now,
 ) {
     private val seatFinder = SeatFinder(flights)
@@ -62,7 +63,7 @@ class Rechecker(
     /** The same leg as it's sold now, or null if it isn't for sale any more. */
     private suspend fun again(leg: Leg, adults: Int, cabinBag: Boolean): Leg? = when (leg.mode) {
         Mode.BUS -> ground.again(leg, adults)
-        Mode.TRAIN -> Hzpp.again(leg, adults, today())
+        Mode.TRAIN -> (if (trains == null) leg else trains.again(leg, adults))?.let { Hzpp.again(it, adults, today()) }
         Mode.FLIGHT -> flight(leg, adults, cabinBag)
         Mode.TRANSFER -> leg
     }

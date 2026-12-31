@@ -30,7 +30,11 @@ interface TrainSource {
     /** Those of [among] with a train from [city], or to it when [arriving], that suits the longest ride in [q]. */
     suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City>
 
-    suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg>
+    /** The trains of a [day]. If there's no timetable for it yet, they're those of another day that it's [like]. */
+    suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate = day): List<Leg>
+
+    /** An expected [ride] as it is in the timetable, or as before if there's none yet. Null if no train leaves around that time. */
+    suspend fun again(ride: Leg, adults: Int): Leg? = ride
 
     /** The nearest station of a [city] that has none of its own, or null if it has one or if none is near. */
     suspend fun stationNear(city: City): Station? = null
@@ -188,23 +192,53 @@ class Transitous(
         }
     }
 
-    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int): List<Leg> {
+    override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate): List<Leg> {
+        val legs = all(from, to, day, adults, like)
+        return legs.filter { a ->
+            legs.none { b -> b !== a && b.depart >= a.depart && b.arrive <= a.arrive && b.changes <= a.changes && b.awake <= a.awake }
+        }
+    }
+
+    override suspend fun again(ride: Leg, adults: Int): Leg? {
+        val (from, to) = ride.takeIf { it.expected }?.ends() ?: return ride
+        val trains = try {
+            all(from, to, ride.depart.toLocalDate(), adults)
+        } catch (e: RefusedException) {
+            if (WINDOW_END in e.answer) return ride
+            throw e
+        }
+        // Without any, it's more likely that a part of the timetable is still missing.
+        if (trains.isEmpty()) return ride
+        fun Leg.moved() = listOf(Duration.between(ride.depart, depart), Duration.between(ride.arrive, arrive)).map { it.abs() }
+        val now = trains.filter { it.moved().max() <= STILL_THE_SAME }.minByOrNull { it.moved().sumOf(Duration::toMinutes) } ?: return null
+        return ride.copy(depart = now.depart, arrive = now.arrive, carrier = now.carrier, number = now.number, changes = now.changes, segments = now.segments, timesFrom = null)
+    }
+
+    private suspend fun all(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate = day): List<Leg> {
         val a = station(from)
         val b = station(to)
         return ask("v6/plan", mapOf(
             "fromPlace" to "${a.lat},${a.lon}", "toPlace" to "${b.lat},${b.lon}", "maxTransfers" to "4", "maxDirectTime" to "0",
-            "time" to day.atTime(LocalTime.MIDNIGHT).atZone(from.zone).toInstant().toString(),
+            "time" to like.atTime(LocalTime.MIDNIGHT).atZone(from.zone).toInstant().toString(),
             "searchWindow" to "86400", "timetableView" to "true", "numItineraries" to "1", "detailedLegs" to "false",
             "transitModes" to "$SEATED,NIGHT_RAIL"), 7) { answer ->
-            val legs = answer.jsonObject.list("itineraries").mapNotNull { leg(it.jsonObject, from, to, adults) }
+            val legs = answer.jsonObject.list("itineraries").mapNotNull { leg(it.jsonObject, from, to, adults, ChronoUnit.DAYS.between(like, day)) }
                 .filter { it.depart.toLocalDate() == day }.distinctBy { it.depart to it.arrive }
-            legs.filter { a ->
-                legs.none { b -> b !== a && b.depart >= a.depart && b.arrive <= a.arrive && b.changes <= a.changes && b.awake <= a.awake }
-            }
+            if (like == day) legs else legs.map { it.copy(timesFrom = like, id = "${from.asText()};${to.asText()}") }
         }
     }
 
-    private fun leg(itinerary: JsonObject, from: City, to: City, adults: Int): Leg? {
+    private fun City.asText() = "$lat,$lon,$country"
+
+    /** Where an expected train was looked for. */
+    private fun Leg.ends(): Pair<City, City>? {
+        val (a, b) = id.split(";").map { it.split(",") }.takeIf { ends -> ends.size == 2 && ends.all { it.size == 3 } } ?: return null
+        fun city(name: String, end: List<String>) = City("", name, end[2], end[0].toDouble(), end[1].toDouble())
+        return city(from, a) to city(to, b)
+    }
+
+    /** With all times moved [later] by some days. */
+    private fun leg(itinerary: JsonObject, from: City, to: City, adults: Int, later: Long): Leg? {
         val parts = itinerary.list("legs").map { it.jsonObject }
         // Getting to and from the station by foot or metro isn't part of the ride.
         val first = parts.indexOfFirst { it.text("mode") in TRAINS }
@@ -218,7 +252,7 @@ class Transitous(
             Segment(
                 p.textOrNull("agencyName").orEmpty(), p.textOrNull("displayName") ?: p.textOrNull("routeShortName").orEmpty(),
                 "", "", a.text("name"), b.text("name"),
-                time(p.text("scheduledStartTime"), a, from), time(p.text("scheduledEndTime"), b, to), p.text("mode") == "NIGHT_RAIL",
+                time(p.text("scheduledStartTime"), a, from).plusDays(later), time(p.text("scheduledEndTime"), b, to).plusDays(later), p.text("mode") == "NIGHT_RAIL",
             )
         }
         val sleeps = segments.any { it.sleeper && Duration.between(it.depart, it.arrive).toHours() >= 5 }
@@ -295,6 +329,9 @@ class Transitous(
         const val FAR_STATION_KM = 20.0 // and the nearest one of a place without any
         const val LONGEST_BIKE = 5400 // seconds, which is a bit over 20 km
         val ON_ROADS = setOf("BIKE", "WALK")
+
+        /** A train that leaves and arrives within this time of an expected one takes its place. */
+        val STILL_THE_SAME: Duration = Duration.ofHours(1)
 
         const val HOURS_APART = 6
         val DEPARTURES = listOf(6, 12)

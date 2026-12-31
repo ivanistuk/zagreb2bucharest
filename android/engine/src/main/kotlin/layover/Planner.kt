@@ -177,7 +177,10 @@ class Planner(
 
         // One site that can't be found may be gone for good, so that alone doesn't end the search.
         if (all.isEmpty() && notes.offline) throw OfflineException()
-        if (all.isEmpty() && q.avoidNight) {
+        if ((all + tight).any { it.expected }) notes += "Trains after ${lastTrains.await()!!.format(DATE)} are only expected. Their timetables aren't out yet, so they're shown as they run in the week before."
+        if (all.isEmpty() && withTrains && lastTrains.await() == null) {
+            // It's already said that trains are missing, and nothing else would help.
+        } else if (all.isEmpty() && q.avoidNight) {
             notes += "Nothing fits without travelling at night. Try allowing it, a longer ride or a night on the way."
         } else if (all.isEmpty() && (candidates + longer.await()).isNotEmpty()) {
             notes += "There are flights, but no bus or train fits them. Try a longer ride or a night on the way."
@@ -192,7 +195,8 @@ class Planner(
 
     /** Those of the [trips] that are worth taking less time for. */
     private suspend fun tight(trips: List<Trip>, fitting: List<Trip>, q: Query): List<Trip> {
-        val squeezed = trips.filter { allowed(it, q) }.groupBy { it.rides }.values.map { same -> same.minBy { it.price(false) }.marked(q) }.filter { it.squeezes.isNotEmpty() }
+        val squeezed = trips.filter { allowed(it, q) }.groupBy { it.rides }.values.map { same -> same.minBy { it.price(false) }.marked(q) }
+            .filter { it.squeezes.isNotEmpty() && !it.isBold }
         val others = fitting.groupBy { it.week }
         val worth = squeezed.groupBy { it.week }.flatMap { (week, some) ->
             listOf(true, false).flatMap { club -> worthIt(some, others[week].orEmpty(), club) }.distinct()
@@ -462,7 +466,7 @@ class Planner(
         gaps(q, both).map { flight.depart.toLocalDate().minusDays(it) }.filter { it in q.start..q.end && couldLeave(it, stop, hub, flight, both, q) }
             .flatMap { day -> rides.trips(q.origin, stop.city, day, hub.byTrain, both) { ride ->
                 val move = transfer(stop.city.name, airport.iata, ride.arrive, stop.km, q)
-                val ready = move.arrive.plusMinutes(q.delayMinutes + q.airportMinutes)
+                val ready = move.arrive.plusMinutes(q.slackAfter(ride) + q.airportMinutes)
                 val nights = nightsBetween(ride.arrive, flight.depart)
                 // From a stop at the airport, it's into the city and back.
                 if (nights > 0 && town != null) {
@@ -504,11 +508,18 @@ class Planner(
         return if (km >= LEAST_KM) Town(hub.name, km) else Town(airport.city, maxOf(kmToCity(airport), LEAST_KM))
     }
 
-    /** The last day with a train timetable, or null if there's none for these dates. */
+    /** The last day with a train timetable, or null if none shows how trains run on these dates. */
     private suspend fun lastTrainDay(q: Query, notes: Notes): LocalDate? {
         val last = notes.orEmpty(NO_TRAINS) { listOf(trains!!.lastDay(q)) }.firstOrNull() ?: return null
-        if (last < q.end) notes += "Trains after ${last.format(DATE)} are missing: Transitous doesn't have their timetables yet."
-        return last.takeIf { it >= q.start }
+        val known = generateSequence(q.start) { it.plusDays(1) }.takeWhile { it <= q.end }.takeWhile { it.trainsLike(last) != null }.lastOrNull()
+        if (known != q.end) {
+            val missing = known?.let { "after ${it.format(DATE)}" } ?: "on these dates"
+            // The first week of the new timetable is enough to go by.
+            val week = (known?.plusDays(1) ?: q.start).timetable.plusDays(6)
+            val soon = if (q.now == Instant.MIN) "" else " Search again from about ${q.now.atZone(q.origin.zone).toLocalDate().plusDays(ChronoUnit.DAYS.between(last, week)).format(DATE)}."
+            notes += "Trains $missing are missing: Transitous doesn't have the new yearly timetable yet.$soon"
+        }
+        return last.takeIf { known != null }
     }
 
     /** The stations of those [cities] that have none of their own, by the ID of the city. */
@@ -531,6 +542,9 @@ class Planner(
     ) {
         private val byBus: MutableMap<List<Any>, List<Leg>> = all?.byBus ?: ConcurrentHashMap()
         private val byTrain: MutableMap<List<Any>, List<Leg>> = all?.byTrain ?: mutableMapOf()
+
+        /** The timetables that were asked for. Several days may have to share one. */
+        private val searched = mutableSetOf<List<Any>>()
 
         /** The same without looking up any more trains. */
         val known: Rides get() = Rides(q, lastTrains, stations, notes, this)
@@ -562,7 +576,7 @@ class Planner(
             val (known, rides) = timetables[timetable(from, to, day)] ?: return true
             val later = ChronoUnit.DAYS.between(known, day)
             return rides.filter(::fits).any { ride ->
-                make(ride.copy(depart = ride.depart.plusDays(later), arrive = ride.arrive.plusDays(later)))?.let { allowed(it, q, part) } == true
+                make(ride.copy(depart = ride.depart.plusDays(later), arrive = ride.arrive.plusDays(later), timesFrom = null))?.let { allowed(it, q, part) } == true
             }
         }
 
@@ -588,9 +602,12 @@ class Planner(
             val key = listOf(from.id, to.id, day)
             byTrain[key]?.let { return it }
             if (all != null) return emptyList()
-            if (byTrain.size >= MOST_TRAIN_SEARCHES || lastTrains.await().let { it == null || day > it }) return emptyList()
+            val like = lastTrains.await()?.let { day.trainsLike(it) } ?: return emptyList()
+            val search = listOf(from.id, to.id, like)
+            if (search !in searched && searched.size >= MOST_TRAIN_SEARCHES) return emptyList()
+            searched += search
             val near = stations.await()
-            return notes.orEmpty("Some trains are missing") { trains!!.rides(near[from.id]?.place ?: from, near[to.id]?.place ?: to, day, q.adults) }.also {
+            return notes.orEmpty("Some trains are missing") { trains!!.rides(near[from.id]?.place ?: from, near[to.id]?.place ?: to, day, q.adults, like) }.also {
                 byTrain[key] = it
                 timetables.putIfAbsent(timetable(from, to, day), day to it)
             }
@@ -788,6 +805,10 @@ class Planner(
 
         private val Trip.week: LocalDate get() = depart.toLocalDate().week
 
+        /** Whether there's little time for a flight after a train that isn't in a timetable yet, which is too much of a risk. */
+        private val Trip.isBold: Boolean
+            get() = legs.withIndex().any { (i, leg) -> i >= 2 && leg.mode == Mode.FLIGHT && legs[i - 2].expected && squeezes.any { !it.change && it.airport == leg.from } }
+
         private fun Trip.marked(q: Query): Trip = copy(squeezes = squeezes(this, q))
 
         /** Where a trip leaves less time than asked for, at an airport or between two flights. */
@@ -795,7 +816,7 @@ class Planner(
             val ready = trip.legs.getOrNull(i - 1)?.arrive
             if (leg.mode != Mode.FLIGHT || ready == null) return@flatMapIndexed emptyList()
             // After a ride on the same day, there has to be time for a delay as well.
-            val late = if (i >= 2 && nightsBetween(ready, leg.depart) == 0 && trip.legs[i - 2].isRide && nightsBetween(trip.legs[i - 2].arrive, leg.depart) == 0) q.delayMinutes else 0
+            val late = if (i >= 2 && nightsBetween(ready, leg.depart) == 0 && trip.legs[i - 2].isRide && nightsBetween(trip.legs[i - 2].arrive, leg.depart) == 0) q.slackAfter(trip.legs[i - 2]) else 0
             listOf(Squeeze(leg.from, Duration.between(ready, leg.depart), Duration.ofMinutes(q.airportMinutes + late), change = false)) +
                 leg.tickets.zipWithNext { a, b -> Squeeze(a.to, Duration.between(a.arrive, b.depart), Duration.ofMinutes(q.changeMinutes(a.to, b.from)), change = true, next = b.from) }
         }.filter { it.time < it.usual }

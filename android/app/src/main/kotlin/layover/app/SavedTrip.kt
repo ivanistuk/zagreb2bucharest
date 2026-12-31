@@ -26,7 +26,7 @@ import layover.week
 
 /**
  * A trip to come back to. [first] is how it was when it was saved, and [trip] is the same at the prices and times of when it was last
- * [checked]. [missing] is a ride or flight that wasn't for sale any more then. [route] is "Zagreb → Bucharest".
+ * [checked]. [missing] is a ride or flight that wasn't for sale any more then, or an expected train that didn't make it into the timetable. [route] is "Zagreb → Bucharest".
  * If it's [watched], a message says when its price changes. [known] is the trip at the price that you last saw, if it's been checked since.
  */
 @Serializable
@@ -107,14 +107,14 @@ data class SavedTrip(
     /** What to tell about it when it was as [before] at the last check, the most important first: "€79 now, was €90". Empty if there's nothing new. */
     fun newsSince(before: SavedTrip, club: Boolean): List<String> {
         val seen = known ?: before.trip
-        if (missing != null) return listOf("Not for sale any more").filter { before.missing == null }
+        if (missing != null) return listOf(if (missing.mode == Mode.TRAIN) "Not in the timetable" else "Not for sale any more").filter { before.missing == null }
         val price = when {
-            before.missing != null -> "For sale again, at ${trip.priceText(club)}"
+            before.missing != null -> "${if (before.missing.mode == Mode.TRAIN) "In the timetable" else "For sale"} again, at ${trip.priceText(club)}"
             abs(euroCount(trip.price(club)) - euroCount(seen.price(club))) >= WORTH_TELLING -> "${trip.priceText(club)} now, was ${seen.priceText(club)}"
             else -> null
         }
         val few = trip.scarcest?.takeIf { leg -> seen.scarcest.let { it == null || leg.seats!!.left < it.seats!!.left } }
-        return trip.movesSince(seen) + listOfNotNull(price, few?.seats?.text(), few?.afterSeats(trip.adults))
+        return trip.movesSince(seen) + trip.confirmedSince(seen) + listOfNotNull(price, few?.seats?.text(), few?.afterSeats(trip.adults))
     }
 }
 
@@ -204,6 +204,10 @@ fun Trip.movesSince(before: Trip): List<String> {
     }
 }
 
+/** The trains that were only expected [before] and are in the timetable now, at about the same time: "The train at 11:52 is in the timetable now". */
+private fun Trip.confirmedSince(before: Trip): List<String> = legs.zip(before.legs)
+    .filter { (now, was) -> was.expected && !now.expected && now.depart.toInstant() == was.depart.toInstant() }.map { (now, _) -> "T${now.name().drop(1)} is in the timetable now" }
+
 /** Timetables often change by a few minutes. That matters when something leaves, but not when it only arrives a bit later. */
 private val WORTH_KNOWING = Duration.ofMinutes(10)
 
@@ -213,7 +217,7 @@ private val Leg.several: Boolean get() = segments.size > 1 && mode == Mode.FLIGH
 private fun Leg.name(): String = "the ${mode.word()}${if (several) "s" else ""} at ${depart.time()}"
 
 /** "The bus at 07:30 isn't for sale any more" */
-fun Leg.missingText(): String = "T${name().drop(1)} ${if (several) "aren't" else "isn't"} for sale any more"
+fun Leg.missingText(): String = "T${name().drop(1)} ${if (several) "aren't" else "isn't"} ${if (mode == Mode.TRAIN) "in the timetable" else "for sale any more"}"
 
 /** What a message is about: "Zagreb → Bucharest, Sat 23 Jan", and "the bus at 07:30" if that's missing. */
 fun SavedTrip.about(): String = listOfNotNull(route, trip.depart.day(), missing?.name()).joinToString()

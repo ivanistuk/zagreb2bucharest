@@ -701,6 +701,39 @@ class TransitousTest {
     }
 
     @Test
+    fun `without a timetable for the day, trains run at the times of another one`() = runBlocking {
+        val day = LocalDate.of(2027, 4, 5) // in summer time
+        val leg = transitous { plan(listOf(part("LONG_DISTANCE", "EC 78", "Zagreb", "01T06:09", "Graz Hbf", "01T10:33", graz))) }.rides(ZAG, graz, day, 2, like = START).single()
+        assertEquals("2027-04-05T07:09+02:00 to 2027-04-05T11:33+02:00", "${leg.depart.toOffsetDateTime()} to ${leg.arrive.toOffsetDateTime()}")
+        assertEquals(leg.depart to leg.arrive, leg.segments.single().let { it.depart to it.arrive })
+        assertEquals("2027-01-31T23:00:00Z", asked.last().queryParameter("time"))
+        assertEquals(Triple(START, 45.6, 3), Triple(leg.timesFrom, leg.fare, leg.tariff?.daysAhead))
+    }
+
+    @Test
+    fun `an expected train is looked for again`() = runBlocking {
+        val day = LocalDate.of(2027, 4, 5)
+        fun train(start: String, end: String) = part("LONG_DISTANCE", "EC 79", "Zagreb", "05T$start", "Graz Hbf", "05T$end", graz).replace("2027-02", "2027-04")
+        val expected = transitous { plan(listOf(part("LONG_DISTANCE", "EC 78", "Zagreb", "01T06:09", "Graz Hbf", "01T10:33", graz))) }.rides(ZAG, graz, day, 2, like = START).single()
+        suspend fun again(answer: String): Leg? {
+            asked.clear()
+            return transitous { answer }.again(expected, 2)
+        }
+        fun plans(vararg trains: String) = plan(*trains.map { listOf(it) }.toTypedArray())
+        val same = again(plans(train("04:40", "09:04"), train("05:09", "09:33")))!!
+        assertEquals(expected.copy(number = "EC 79", segments = same.segments, timesFrom = null), same)
+        assertEquals("2027-04-04T22:00:00Z", asked.last().queryParameter("time"))
+        assertEquals("07:19 to 11:43", again(plans(train("05:19", "09:43"), train("06:09", "10:33")))!!.let { "${it.depart.toLocalTime()} to ${it.arrive.toLocalTime()}" })
+        assertNull(again(plans(train("06:20", "10:44"))))
+        // As long as the day has no timetable, or an empty one, it stays as it is.
+        assertEquals(expected, again("""{"error":"query time 2027-04-04 22:00 is outside of loaded timetable window [2026-11-30 00:00, 2027-03-21 00:00["}"""))
+        assertEquals(expected, again(plan()))
+        assertFailsWith<RefusedException> { again("""{"error":"who are you?"}""") }
+        val known = expected.copy(timesFrom = null)
+        assertEquals(known, transitous { error("not asked for") }.again(known, 2))
+    }
+
+    @Test
     fun `the refusal of a late date says how far timetables reach`() = runBlocking {
         fun query(start: LocalDate) = Query(ZAG, BUH, start, start.plusDays(6))
         val end = LocalDate.of(2027, 3, 18)

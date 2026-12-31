@@ -336,6 +336,7 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val news = trip.leftText(now)?.let { listOf(News(it)) } ?: saved.news(club)
     val seats = trip.scarcest?.seats?.takeIf { saved.missing == null && !saved.hasLeft(now) }
+    val expected = trip.expectedText()?.takeIf { saved.missing == null && !saved.hasLeft(now) }
     val prices = saved.history()
     if (!picture) return Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -346,6 +347,7 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
             if (route) Text(saved.route, style = MaterialTheme.typography.bodyMedium)
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodySmall, color = muted)
             news.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = it.color) }
+            if (expected != null) Text(expected, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             if (seats != null) SeatsLeft(seats)
         }
         if (watched) Bell(muted)
@@ -367,6 +369,7 @@ private fun SavedRow(saved: SavedTrip, club: Boolean, watched: Boolean, now: Ins
             }
             Text("${trip.summary()}, ${trip.route()}", style = MaterialTheme.typography.bodyMedium)
             news.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = it.color) }
+            if (expected != null) Text(expected, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             if (seats != null) SeatsLeft(seats)
         }
     }

@@ -339,6 +339,17 @@ class FormatTest {
     }
 
     @Test
+    fun `a train that isn't in a timetable yet is marked as expected`() {
+        val known = Leg(Mode.TRAIN, "Zagreb", "Wien Hbf", at(1, 7), at(1, 14), 45.6, "HŽ", "EC 78")
+        val expected = known.copy(timesFrom = LocalDate.of(2027, 1, 25))
+        assertEquals(null to null, known.expectedText() to Trip(listOf(known), 1).expectedText())
+        assertTrue("That's how trains run on Mon 25 Jan" in expected.expectedText()!!.plain())
+        val text = "Expected train times, not confirmed yet"
+        assertEquals(text, Trip(listOf(expected, TO_BANEASA), 1).expectedText())
+        assertEquals(listOf(true, false), listOf(expected, known).map { text in Trip(listOf(it), 1).shareText("Zagreb → Vienna", false, null) })
+    }
+
+    @Test
     fun `a train with a published fare has a price without a guess`() {
         fun train(tariff: Tariff?) = Leg(Mode.TRAIN, "Zagreb", "Wien Hbf", at(1, 7), at(1, 14), 45.6, "HŽ", "EC 78", tariff = tariff)
         fun text(daysAhead: Int) = train(Tariff(LocalDate.of(2026, 12, 28), daysAhead)).trainPriceText()
@@ -953,6 +964,25 @@ class WatchTest {
         assertEquals(emptyList(), check(40.0, bus(30)))
         assertEquals(listOf("For sale again, at €114: Zagreb → Bucharest, Tue 2 Feb"), check(40.0, null))
         assertEquals(emptyList(), check(40.0, null))
+    }
+
+    @Test
+    fun `a message says once when an expected train is in the timetable`() {
+        fun trip(minute: Int, expected: Boolean) = Trip(listOf(bus(minute).copy(mode = Mode.TRAIN, timesFrom = LocalDate.of(2027, 1, 12).takeIf { expected }), transfer, TO_BANEASA), 2)
+        val trips = trips(SavedTrip("Zagreb → Bucharest", trip(30, true), cabinBag = false, savedAt = now, checked = now - Duration.ofHours(24), watched = true))
+        fun check(trip: Trip, missing: Leg? = null): List<String> {
+            news.clear()
+            answer = { Recheck(trip, null, missing) }
+            runBlocking { trips.watch(false, now + Duration.ofDays((++days).toLong())) { _, texts -> news += texts } }
+            return news.toList()
+        }
+        assertEquals(emptyList(), check(trip(30, true)))
+        assertEquals(listOf("The train at 07:30 is in the timetable now"), check(trip(30, false)))
+        assertEquals(emptyList(), check(trip(30, false)))
+        assertEquals(listOf("The train at 07:30 now leaves at 07:40"), check(trip(40, false)))
+        assertEquals(listOf("Not in the timetable"), check(trip(30, true), trip(30, true).legs.first()))
+        assertEquals("The train at 07:30 isn't in the timetable", kept.single().news(false).single().text)
+        assertEquals("In the timetable again, at about €114", check(trip(40, false)).last())
     }
 
     @Test

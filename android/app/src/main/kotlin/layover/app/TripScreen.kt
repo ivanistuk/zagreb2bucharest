@@ -143,7 +143,7 @@ private fun Head(trip: Trip, open: OpenTrip, route: String, club: Boolean) {
             .forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         // With a long name, both lines are about as long as each other, so that no word is on its own.
         val even = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading)
-        trip.shortNightsText()?.let { Text("$it, counted as travel", style = even, color = MaterialTheme.colorScheme.tertiary) }
+        listOfNotNull(trip.shortNightsText()?.let { "$it, counted as travel" }, trip.expectedText()).forEach { Text(it, style = even, color = MaterialTheme.colorScheme.tertiary) }
     }
 }
 
@@ -219,6 +219,8 @@ private fun Others(trip: Trip, others: List<Trip>, club: Boolean, isSaved: (Trip
                             Text(times, style = MaterialTheme.typography.bodyLarge)
                             Text(stop, style = MaterialTheme.typography.bodySmall, color = muted)
                         }
+                        // Those like the trip itself don't need to say it again.
+                        other.expectedText()?.takeIf { !trip.expected }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                         if (isSaved(other)) SavedMark()
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -423,6 +425,7 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                 seats.thenText(adults)?.let { Text(it, Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
             }
         }
+        leg.expectedText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
         if (leg.mode == Mode.TRAIN) Text(
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
             style = MaterialTheme.typography.bodySmall, color = care,

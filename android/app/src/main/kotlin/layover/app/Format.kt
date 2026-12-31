@@ -62,6 +62,14 @@ fun Trip.priceNote(checked: ClosedRange<Instant>?): String = (checked?.let { "${
     if (legs.any { it.mode == Mode.FLIGHT } && legs.all { it.mode != Mode.FLIGHT || it.cabinBag }) "bigger bags may cost extra. Check that the cabin bag is on your booking."
     else "bags may cost extra."
 
+/** What to know about a trip with a train that isn't in a timetable yet, or null if there's none. */
+fun Trip.expectedText(): String? = if (expected) "Expected train times, not confirmed yet" else null
+
+/** Where the times of such a train come from: "That's how trains run on Fri 19 Mar". */
+fun Leg.expectedText(): String? = timesFrom?.let {
+    "Expected times, not confirmed yet. That's how trains run on ${it.short()}, as the timetable for this day isn't out. Before you book a flight, make sure that a later train or bus would do, too."
+}
+
 /** Where the price of a train comes from, and what it takes to get it. */
 fun Leg.trainPriceText(): String {
     val known = tariff
@@ -471,7 +479,7 @@ fun Trip.shareText(route: String, club: Boolean, checked: ClosedRange<Instant>?,
     }
     val head = listOfNotNull(
         "$route, ${depart.day()}", "${priceText(club)} for ${people()}, ${timeText()}",
-        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, shortNightsText(), permitText(), airportRideText(), discountText(club),
+        nightsText().takeIf { nights > 0 }?.let { "$it, lodging not included" }, shortNightsText(), expectedText(), permitText(), airportRideText(), discountText(club),
     ).plus(squeezes.map { it.text() }).joinToString("\n")
     val note = (checked?.let { "Prices checked on ${it.start.atZone(zone).day()}. They" } ?: "Prices") + " can change until you book."
     return (listOf(head) + parts + note).joinToString("\n\n").replace(NBSP, ' ')
