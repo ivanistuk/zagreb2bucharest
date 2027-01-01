@@ -294,6 +294,19 @@ class PlannerTest {
     }
 
     @Test
+    fun `a country's trains are expected once its own timetable is over`() = runTest {
+        val monday = MONDAY.plusWeeks(2)
+        val friday = monday.plusDays(4)
+        val trains = object : TrainSource by FakeTrains(listOf(BUDAPEST), listOf(train(friday.minusWeeks(1), "07:00", "11:30")), last = monday.plusDays(40)) {
+            override suspend fun lastDay(city: City, last: LocalDate) = if (city == ZAGREB) monday.plusDays(1) else last
+        }
+        val q = query { copy(start = monday, end = monday.plusDays(6)) }
+        val result = Planner(FakeGround(emptyList()), FakeFlights(listOf(flight(friday, "18:00", "19:30"))), FakeFares(), trains).search(q)
+        assertEquals(friday.minusWeeks(1), result.trips.single().legs.first().timesFrom)
+        assertEquals("Trains in and around Zagreb after 19 January 2027 are only expected. Their timetables aren't out yet, so they're shown as they run in the week before.", result.notes.single())
+    }
+
+    @Test
     fun `trains also go on to where no FlixBus goes`() = runTest {
         val interlaken = City("int", "Interlaken", "CH", 46.686, 7.863)
         var asked = emptyList<City>()

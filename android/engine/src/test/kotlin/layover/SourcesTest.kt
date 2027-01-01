@@ -6,6 +6,7 @@ import java.net.UnknownHostException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -746,5 +747,50 @@ class TransitousTest {
         // If the words change one day, the search goes on as if nothing were missing.
         val late = query(LocalDate.of(2027, 6, 1))
         assertTrue(transitous { """{"error":"too late"}""" }.lastDay(late) >= late.end)
+    }
+
+    /** What leaves a station on each day, by the vehicles that were asked for. */
+    private fun departures(count: (LocalDate, String) -> Int): (HttpUrl) -> String = { url ->
+        check(url.encodedPath.endsWith("/stoptimes")) { url }
+        val day = Instant.parse(url.queryParameter("time")!!).atZone(ZoneId.of("Europe/Madrid")).toLocalDate()
+        """{"stopTimes":[${List(count(day, url.queryParameter("mode")!!)) { "{}" }.joinToString(",")}]}"""
+    }
+
+    @Test
+    fun `a city's trains may end before the others'`() = runBlocking {
+        val last = LocalDate.of(2027, 3, 20)
+        val madrid = City("mad", "Madrid", "ES", 40.41, -3.69)
+        suspend fun end(city: City = madrid, count: (LocalDate, String) -> Int): LocalDate {
+            asked.clear()
+            return transitous(answer = departures(count)).lastDay(city, last)
+        }
+        // Another company goes on.
+        val renfe = LocalDate.of(2027, 1, 26)
+        assertEquals(renfe, end { day, _ -> if (day <= renfe) 60 else 12 })
+        assertTrue(asked.size <= 15)
+        assertEquals(last, end { day, _ -> if (day <= renfe) 30 else 25 })
+        assertEquals(2, asked.count { it.encodedPath.endsWith("/stoptimes") }) // it's enough to look at the start and the end
+        // A station with a few fast trains only counts the regional ones, too. Elsewhere those may be suburban, so they don't.
+        assertEquals(last, end { day, modes -> if ("REGIONAL_RAIL" in modes) 20 else if (day <= renfe) 3 else 0 })
+        assertEquals(last, end { day, modes -> if ("REGIONAL_RAIL" in modes && day <= renfe) 900 else 40 })
+        // Without any trains, there's nothing to compare.
+        assertEquals(last, end { _, _ -> 0 })
+        assertEquals(LocalDate.of(2026, 12, 31), transitous(answer = departures { _, _ -> error("not asked for") }).lastDay(madrid, LocalDate.of(2026, 12, 31)))
+    }
+
+    @Test
+    fun `an expected train isn't missing while only other companies' trains are out`() = runBlocking {
+        val day = LocalDate.of(2027, 2, 10)
+        val a = City("a", "Málaga", "ES", 36.711, -4.433)
+        val expected = Leg(
+            Mode.TRAIN, "Málaga", "Madrid", day.atTime(9, 0).atZone(ZoneId.of("Europe/Madrid")), day.atTime(12, 0).atZone(ZoneId.of("Europe/Madrid")), 40.0,
+            id = "36.711,-4.433,ES;40.406,-3.69,ES", timesFrom = LocalDate.of(2027, 1, 20),
+        )
+        suspend fun again(after: Int) = transitous { url ->
+            if (url.encodedPath.endsWith("/stoptimes")) departures { day, _ -> if (day < LocalDate.of(2027, 1, 27)) 30 else after }(url)
+            else plan(listOf(part("HIGHSPEED_RAIL", "Ouigo", "Málaga", "10T14:00", "Madrid", "10T17:00", a)))
+        }.again(expected, 2)
+        assertEquals(expected, again(after = 5))
+        assertNull(again(after = 30))
     }
 }

@@ -76,6 +76,10 @@ the trains of a Sunday for holidays that most countries share. That works well a
 railway's data, 335 of 340 trains on five routes ran the same way on Wednesdays from a week to three months later. For dates after the
 change in December, the app shows no trains and says when to search again.
 
+Some countries' timetables end weeks before the others, such as those of Spain, Greece, Bulgaria and Lithuania in January 2027. So the app
+looks at how many trains leave your start and your destination each day, and where far fewer do from some day on, trains after it are
+only expected, too.
+
 Trains count from and to the cities of 211 big airports, also where FlixBus doesn't go, as from Basel to Interlaken. Those cities are in
 `android/engine/src/main/resources/layover/airport_cities.csv`.
 

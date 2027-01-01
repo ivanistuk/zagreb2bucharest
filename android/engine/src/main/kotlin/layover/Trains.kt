@@ -27,6 +27,9 @@ interface TrainSource {
     /** The last day with a timetable, if that's before the end of [q], or else some day from there on. */
     suspend fun lastDay(q: Query): LocalDate
 
+    /** The same for the trains of one [city], up to the [last] day of all. Some railways publish theirs only for a few weeks. */
+    suspend fun lastDay(city: City, last: LocalDate): LocalDate = last
+
     /** Those of [among] with a train from [city], or to it when [arriving], that suits the longest ride in [q]. */
     suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City>
 
@@ -106,6 +109,30 @@ class Transitous(
             val (date, time) = WINDOW_END.find(e.answer)?.destructured ?: return day
             LocalDateTime.parse("${date}T$time").minusMinutes(1).toLocalDate()
         }
+    }
+
+    /** Counts what leaves on a Wednesday soon and on the last one. Where another company goes on, as in Spain, there are still a few. */
+    override suspend fun lastDay(city: City, last: LocalDate): LocalDate {
+        var full = today().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
+        var empty = last.with(TemporalAdjusters.previousOrSame(DayOfWeek.WEDNESDAY))
+        if (empty <= full) return last
+        val here = station(city)
+        suspend fun count(day: LocalDate, modes: String) = ask("v6/stoptimes", mapOf(
+            "center" to "${here.lat},${here.lon}", "radius" to "600", "mode" to modes, "direction" to "LATER", "n" to "1",
+            "time" to day.atTime(5, 0).atZone(city.zone).toInstant().toString(), "window" to "${Duration.ofHours(16).seconds}"), 1) { it.jsonObject.list("stopTimes").size }
+
+        // Around a big station, the timetables of its suburban trains are often shorter. They don't say much about the others.
+        val fast = LONG_DISTANCE.joinToString(",")
+        val modes = if (count(full, fast) >= ENOUGH) fast else "$fast,REGIONAL_RAIL"
+        val usual = count(full, modes).takeIf { it > 0 } ?: return last
+        suspend fun runs(day: LocalDate) = count(day, modes) * FEW >= usual
+        if (runs(empty)) return last
+        while (ChronoUnit.WEEKS.between(full, empty) > 1) {
+            val middle = full.plusWeeks(ChronoUnit.WEEKS.between(full, empty) / 2)
+            if (runs(middle)) full = middle else empty = middle
+        }
+        while (full.plusDays(1) < empty && runs(full.plusDays(1))) full = full.plusDays(1)
+        return full
     }
 
     override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City> = coroutineScope {
@@ -210,7 +237,9 @@ class Transitous(
         // Without any, it's more likely that a part of the timetable is still missing.
         if (trains.isEmpty()) return ride
         fun Leg.moved() = listOf(Duration.between(ride.depart, depart), Duration.between(ride.arrive, arrive)).map { it.abs() }
-        val now = trains.filter { it.moved().max() <= STILL_THE_SAME }.minByOrNull { it.moved().sumOf(Duration::toMinutes) } ?: return null
+        val now = trains.filter { it.moved().max() <= STILL_THE_SAME }.minByOrNull { it.moved().sumOf(Duration::toMinutes) }
+            // The others may be from another company, whose timetable is out already.
+            ?: return ride.takeIf { listOf(from, to).any { lastDay(it, ride.depart.toLocalDate()) < ride.depart.toLocalDate() } }
         return ride.copy(depart = now.depart, arrive = now.arrive, carrier = now.carrier, number = now.number, changes = now.changes, segments = now.segments, timesFrom = null)
     }
 
@@ -315,6 +344,10 @@ class Transitous(
         val TRAINS = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "REGIONAL_RAIL", "SUBURBAN", "NIGHT_RAIL")
         const val SEATED = "HIGHSPEED_RAIL,LONG_DISTANCE,REGIONAL_RAIL,SUBURBAN,SUBWAY"
         const val SLEEPER = "NIGHT_RAIL,SUBURBAN,SUBWAY"
+
+        /** A timetable has ended when there's less than a third of what usually leaves. */
+        const val FEW = 3
+        const val ENOUGH = 10
 
         const val GERMANY = "DE"
         const val BAHN = "https://int.bahn.de/en"
