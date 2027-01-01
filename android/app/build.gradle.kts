@@ -18,8 +18,8 @@ android {
         applicationId = "layover.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 43
-        versionName = "1.41"
+        versionCode = 44
+        versionName = "1.42"
         buildConfigField("String", "CONTACT", "\"${providers.gradleProperty("contact").getOrElse("")}\"")
     }
     signingConfigs {
