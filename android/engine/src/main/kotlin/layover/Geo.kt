@@ -128,11 +128,27 @@ object MoreCities {
         return (whole.map { it.first } + found + begun.map { it.first }).sortedBy { plain(it.name) != typed }
     }
 
+    /** Whether one of the [cities] has just the name that was typed. */
+    internal fun has(cities: List<City>, text: String): Boolean = cities.any { plain(it.name) == plain(text) }
+
     /** Lower case without accents or punctuation, so that "Bodo" finds Bodø. */
     private fun plain(text: String): String = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace("\\p{M}+".toRegex(), "").replace('ø', 'o').replace("æ", "ae").replace('ð', 'd').replace('ı', 'i')
         .replace("[^\\p{L}\\p{N}]+".toRegex(), " ").trim()
 }
+
+private const val SMALL = "own:place:"
+private const val AIRPORT = "own:airport:"
+
+/** A village or small town that only [Transitous] knows. It's reached by whatever runs there, so buses, ferries and a taxi for the last part count as well. */
+internal fun smallPlace(name: String, country: String, lat: Double, lon: Double) = City("$SMALL$country:$lat,$lon:$name", name, country, lat, lon)
+
+val City.isSmall: Boolean get() = id.startsWith(SMALL)
+
+/** The stop at the airport itself, named like its city. Only small places look for it. */
+internal fun Airport.asStop(): City = City(AIRPORT + iata, city, cityCountry, lat, lon)
+
+internal val City.isAirport: Boolean get() = id.startsWith(AIRPORT)
 
 /** The rows of a table in the app, without its header. */
 private fun <T> table(file: String, row: (List<String>) -> T): List<T> =

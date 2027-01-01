@@ -6,7 +6,9 @@ import java.net.UnknownHostException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -500,10 +502,10 @@ class TransitousTest {
             {"name":"Main","lat":${lat + 0.009},"lon":${(east + west) / 2},"importance":0.1,"modes":["LONG_DISTANCE"]}]"""
     }
 
-    private fun part(mode: String, name: String, from: String, start: String, to: String, end: String, at: City = ZAG) = """
+    private fun part(mode: String, name: String, from: String, start: String, to: String, end: String, at: City = ZAG, off: City = at) = """
         {"mode":"$mode","agencyName":"HŽ","agencyUrl":"https://www.hzpp.hr/","displayName":"$name","cancelled":false,
         "scheduledStartTime":"2027-02-${start}:00Z","scheduledEndTime":"2027-02-${end}:00Z",
-        "from":{"name":"$from","tz":"Europe/Belgrade"},"to":{"name":"$to","tz":"Europe/Vienna","lat":${at.lat},"lon":${at.lon}}}"""
+        "from":{"name":"$from","tz":"Europe/Belgrade","lat":${off.lat},"lon":${off.lon}},"to":{"name":"$to","tz":"Europe/Vienna","lat":${at.lat},"lon":${at.lon}}}"""
     private fun plan(vararg itineraries: List<String>) = """{"itineraries":[${itineraries.joinToString(",") { """{"legs":[${it.joinToString(",")}]}""" }}]}"""
 
     @Test
@@ -776,6 +778,112 @@ class TransitousTest {
         // Without any trains, there's nothing to compare.
         assertEquals(last, end { _, _ -> 0 })
         assertEquals(LocalDate.of(2026, 12, 31), transitous(answer = departures { _, _ -> error("not asked for") }).lastDay(madrid, LocalDate.of(2026, 12, 31)))
+        // To a small place, it's buses that count.
+        assertEquals(renfe, end(smallPlace("Ronda", "ES", 36.74, -5.17)) { day, modes -> if ("BUS" in modes && day <= renfe) 4 else 0 })
+        assertEquals("36.74,-5.17", asked.last().queryParameter("center"))
+    }
+
+    private fun place(name: String, kind: String, country: String, lat: Double, lon: Double, region: String = "") =
+        """{"name":"$name","category":"$kind","country":"$country","lat":$lat,"lon":$lon,"areas":[{"name":"$region","adminLevel":4.0},{"name":"x","adminLevel":8.0}]}"""
+
+    @Test
+    fun `small places are villages, towns and islands in Europe`() = runBlocking {
+        suspend fun names(vararg places: String) = transitous { places.joinToString(",", "[", "]") }.places("Neustadt").map { "${it.name} ${it.country}" }
+        assertEquals(listOf("Ronda ES"), names(place("Ronda", "place_capital_8", "ES", 36.742, -5.167), place("Ronda", "town", "PH", 10.0, 123.4), place("Ronda", "pub_16", "ES", 38.3, -0.8)))
+        // The town on an island comes instead of the middle of it, which no bus goes to.
+        assertEquals(listOf("Capri IT"), names(place("Capri", "island", "IT", 40.542, 14.196), place("Capri", "village", "IT", 40.549, 14.244)))
+        assertEquals(listOf("Santorini GR"), names(place("Santorini", "island", "GR", 36.358, 25.354)))
+        assertEquals(
+            listOf("Neustadt (Bavaria) DE", "Neustadt (Saxony) DE", "Neustadt AT"),
+            names(place("Neustadt", "town", "DE", 50.3, 10.2, "Bavaria"), place("Neustadt", "town", "DE", 51.0, 14.2, "Saxony"), place("Neustadt", "village", "AT", 47.8, 16.2, "Lower Austria")),
+        )
+        val place = transitous { "[${place("Hallstatt", "village", "AT", 47.562, 13.649)}]" }.places("Hallstatt").single()
+        assertTrue(place.isSmall && place in MoreCities && !graz.isSmall) // so FlixBus isn't asked about it
+        assertEquals(emptyList(), transitous { error("not asked for") }.places("Ha"))
+    }
+
+    @Test
+    fun `small places are only looked for when no city has that name`() = runBlocking {
+        val hallstatt = place("Hallstatt", "village", "AT", 47.562, 13.649)
+        suspend fun find(text: String, cities: List<City>, answer: String): List<String> {
+            asked.clear()
+            val ground = object : GroundSource by FlixBus(Http(DiskCache(null))) { override suspend fun findCities(text: String) = cities }
+            return findCities(text, ground, transitous { answer }).map { it.name }
+        }
+        assertEquals(listOf("Hallstatt"), find("hallstatt", emptyList(), "[$hallstatt]"))
+        assertEquals(listOf("Hallstatt", "Graz"), find("Hallstatt", listOf(graz), "[$hallstatt]"))
+        assertEquals(listOf("Graz", "Hallstatt"), find("Halls", listOf(graz), "[$hallstatt]"))
+        assertEquals(listOf("Graz"), find("Gräz", listOf(graz), "[$hallstatt]"))
+        assertEquals(0, asked.size)
+        // FlixBus knows it by its local name.
+        assertEquals(listOf("Graz"), find("Gratz", listOf(graz), "[${place("Gratz", "city", "AT", 47.07, 15.44)}]"))
+        // If nobody answers, what's known stays, and without anything it's said.
+        val refused = """{"error":"busy"}"""
+        assertEquals(listOf("Graz"), find("Hallstatt", listOf(graz), refused))
+        assertFailsWith<SourceException> { find("Hallstatt", emptyList(), refused) }
+    }
+
+    /** One of the parts by road, with how far that is. */
+    private fun road(mode: String, start: String, end: String, km: Double) =
+        part(mode, "", "x", start, "y", end).replace(""""cancelled":false""", """"duration":${ChronoUnit.SECONDS.between(LocalDateTime.parse("2027-02-$start:00"), LocalDateTime.parse("2027-02-$end:00"))},"distance":${km * 1000}""")
+
+    @Test
+    fun `a ride to a small place takes buses, ferries and a taxi, too`() = runBlocking {
+        val hallstatt = smallPlace("Hallstatt", "AT", 47.562, 13.649)
+        val byBus = listOf(
+            part("LONG_DISTANCE", "IC 1", "Graz", "01T06:00", "Steg", "01T09:00"), part("WALK", "", "Steg", "01T09:00", "Steg", "01T09:04"),
+            part("BUS", "542", "Steg", "01T09:10", "Gosaumühle", "01T09:20"), part("FERRY", "18529", "Gosaumühle", "01T09:30", "Hallstatt", "01T09:40"), part("WALK", "", "Hallstatt", "01T09:40", "END", "01T09:45"),
+        )
+        val late = part("LONG_DISTANCE", "IC 2", "Graz", "01T15:00", "Obertraun", "01T18:00")
+        val drive = """{"direct":[{"legs":[${road("CAR", "01T10:00", "01T10:07", 4.6)},${road("WALK", "01T10:07", "01T10:09", 0.1)}]}]}"""
+        fun source(walking: String, vararg driving: List<String>) = transitous { url ->
+            if (url.queryParameter("directModes") != null) drive else if (url.queryParameter("postTransitModes") == null) walking else plan(*driving)
+        }
+        val rides = source(plan(byBus), listOf(late, road("CAR", "01T18:00", "01T18:10", 5.2), road("WALK", "01T18:10", "01T18:12", 0.1))).rides(graz, hallstatt, START, 2)
+        assertEquals(listOf("IC 1 + Bus 542 + Ferry", "IC 2 + Taxi"), rides.map { it.number })
+        assertEquals(listOf("10:40", "19:17"), rides.map { "${it.arrive.toLocalTime()}" }) // without the walk, but with 5 minutes to get the taxi and its 12
+        assertEquals(listOf(null, Mode.BUS, Mode.FERRY), rides[0].segments.map { it.vehicle })
+        assertEquals("Obertraun to Hallstatt", rides[1].segments.last().let { "${it.fromCity} to ${it.toCity}" })
+        assertEquals(taxiEstimate(4.0) - 2 * ferryEstimate(0.0), rides[1].fare - rides[0].fare) // one taxi for both of you
+        val (walking, driving) = asked.filter { it.queryParameter("timetableView") != null }
+        assertEquals("47.562,13.649", walking.queryParameter("toPlace")) // the very spot
+        assertTrue("BUS" in walking.queryParameter("transitModes")!! && "BUS" !in driving.queryParameter("transitModes")!!) // a taxi waits at stations
+        assertEquals("840", driving.queryParameter("maxPostTransitTime")) // 9 minutes to the nearest station, and 5 more
+        assertTrue(asked.first { it.queryParameter("directModes") != null }.queryParameter("maxDirectTime")!!.toInt() <= 3600) // two hours take the server too long
+        // Without any trains around, a bus stop has to do. A short drive is a walk.
+        asked.clear()
+        val onlyBus = part("BUS", "Graz - Wien - all stops", "Graz", "01T15:00", "Gosau", "01T18:00")
+        val onFoot = transitous { url ->
+            if (url.queryParameter("directModes") != null) drive else if ("BUS" in url.queryParameter("transitModes")!! && url.queryParameter("postTransitModes") != null) plan(listOf(onlyBus, road("CAR", "01T18:00", "01T18:03", 1.2))) else plan()
+        }.rides(graz, hallstatt, START, 2).single()
+        assertEquals(Triple("Bus", Mode.BUS, 0), Triple(onFoot.number, onFoot.look, onFoot.changes))
+        // The same from there: the taxi comes first.
+        val back = transitous { url -> if (url.queryParameter("directModes") != null) drive else if (url.queryParameter("preTransitModes") == null) plan() else plan(listOf(road("CAR", "01T05:48", "01T06:00", 5.2), part("LONG_DISTANCE", "IC 3", "Obertraun", "01T15:00", "Graz", "01T18:00"))) }.rides(hallstatt, graz, START, 5).single()
+        assertEquals("Hallstatt 15:43, Obertraun 16:00", "${back.from} ${back.depart.toLocalTime()}, ${back.segments[1].fromCity} ${back.segments[1].depart.toLocalTime()}")
+    }
+
+    @Test
+    fun `a ferry costs more than a train that goes as far`() = runBlocking {
+        val athens = City("ath", "Athens", "GR", 37.984, 23.728)
+        val piraeus = City("pir", "Piraeus", "GR", 37.943, 23.642)
+        val hydra = smallPlace("Hydra", "GR", 37.351, 23.467)
+        val metro = part("SUBURBAN", "M1", "Athens", "01T06:00", "Piraeus", "01T06:30", piraeus, off = athens)
+        val ferry = part("FERRY", "Flying Cat", "Piraeus", "01T07:00", "Hydra", "01T08:30", hydra, off = piraeus)
+        suspend fun fare(from: City, vararg parts: String) = transitous { plan(parts.toList()) }.rides(from, hydra, START, 2).single().fare
+        assertEquals(listOf(17.0, 20.0, 34.0, 47.0, 52.0), listOf(27.0, 33.0, 66.0, 155.0, 185.0).map(::ferryEstimate)) // about EUR 10, 17 to 25, 40, 41 to 51, and 53
+        assertEquals(2 * 34.0, fare(piraeus, ferry))
+        assertEquals(2 * 34.0 + 2 * 7, fare(athens, metro, ferry)) // and a guess for the way to the port
+    }
+
+    @Test
+    fun `there's time to board a ferry`() = runBlocking {
+        val hydra = smallPlace("Hydra", "GR", 37.351, 23.467)
+        fun metro(end: String) = part("SUBURBAN", "M1", "Athens", "01T06:00", "Piraeus", "01T$end")
+        fun ferry(end: String) = part("FERRY", "Flying Cat", "Piraeus", "01T07:00", "Hydra", "01T$end")
+        suspend fun times(end: String) = transitous { url -> plan(listOf(metro(if (url.queryParameter("minTransferTime") == "20") "06:37" else "06:58"), ferry(end))) }
+            .rides(ZAG, hydra, START, 2).single().let { ride -> ride.look to ride.segments.map { "${it.arrive.toLocalTime()}" } }
+        assertEquals(Mode.FERRY to listOf("07:37", "09:30"), times("08:30"))
+        assertEquals(Mode.TRAIN to listOf("07:58", "08:04"), times("07:04")) // a short one waits
     }
 
     @Test

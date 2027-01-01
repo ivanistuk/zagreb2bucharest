@@ -36,6 +36,9 @@ class Shared private constructor(app: Context) {
     /** Transitous wants a contact with every request, so there are no trains without one. */
     private val trains = BuildConfig.CONTACT.takeIf { it.isNotBlank() }?.let { Transitous(http, "ZaBu/${BuildConfig.VERSION_NAME} (+$it)") }
     val hasTrains = trains != null
+
+    /** Also finds small places if it has trains. */
+    suspend fun findCities(text: String) = layover.findCities(text, flixbus, trains)
     val planner = Planner(flixbus, kiwi, ryanair, trains)
     val rechecker = Rechecker(flixbus, kiwi, ryanair, trains)
 

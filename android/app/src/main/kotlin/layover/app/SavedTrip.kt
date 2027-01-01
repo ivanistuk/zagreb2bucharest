@@ -175,12 +175,14 @@ fun Trip.savedKey(cabinBag: Boolean): String = "$adults $cabinBag " + legs.filte
 private class Times(val mode: Mode, val depart: ZonedDateTime, val arrive: ZonedDateTime)
 
 private fun Trip.times(): List<Times> = legs.filter { it.mode != Mode.TRANSFER }.flatMap { leg ->
-    if (leg.mode == Mode.FLIGHT && leg.segments.isNotEmpty()) leg.segments.map { Times(leg.mode, it.depart, it.arrive) } else listOf(Times(leg.mode, leg.depart, leg.arrive))
+    if (leg.mode == Mode.FLIGHT && leg.segments.isNotEmpty()) leg.segments.map { Times(leg.mode, it.depart, it.arrive) } else listOf(Times(leg.look, leg.depart, leg.arrive))
 }
 
 internal fun Mode.word() = when (this) {
     Mode.BUS -> "bus"
     Mode.TRAIN -> "train"
+    Mode.FERRY -> "ferry"
+    Mode.TRANSFER -> "taxi"
     else -> "flight"
 }
 
@@ -214,7 +216,7 @@ private val WORTH_KNOWING = Duration.ofMinutes(10)
 private val Leg.several: Boolean get() = segments.size > 1 && mode == Mode.FLIGHT
 
 /** "the bus at 07:30" */
-private fun Leg.name(): String = "the ${mode.word()}${if (several) "s" else ""} at ${depart.time()}"
+private fun Leg.name(): String = "the ${look.word()}${if (several) "s" else ""} at ${depart.time()}"
 
 /** "The bus at 07:30 isn't for sale any more" */
 fun Leg.missingText(): String = "T${name().drop(1)} ${if (several) "aren't" else "isn't"} ${if (mode == Mode.TRAIN) "in the timetable" else "for sale any more"}"

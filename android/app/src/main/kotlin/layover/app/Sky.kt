@@ -101,6 +101,7 @@ internal fun Trip.mood(from: ZonedDateTime, to: ZonedDateTime): Mood =
 internal fun Mode.color() = when (this) {
     Mode.BUS -> Lamp
     Mode.TRAIN -> Color(0xFF8BE8C0)
+    Mode.FERRY -> Color(0xFF8CC8FF)
     else -> Color.White
 }
 

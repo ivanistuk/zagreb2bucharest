@@ -25,9 +25,9 @@ the `.apk` file, open it and allow installing from that source.
 and "Update" downloads it and hands it to Android. The first time, Android wants you to allow ZaBu to install apps, and it always
 asks before it installs. Your settings and saved trips stay. Without a connection to GitHub, the app works as usual.
 
-Google plans to restrict apps from unregistered developers worldwide in 2027. Installing over USB
+Google plans to restrict apps from unregistered developers worldwide in 2027, and that includes their updates. Installing over USB
 (`adb install`) stays possible, and there's a one-time "advanced flow" on the phone or a free account for
-up to 20 devices. See [Google's guide](https://developer.android.com/developer-verification/guides).
+up to 50 devices. See [Google's guide](https://developer.android.com/developer-verification/guides).
 
 **Wizz Air's prices** are a guess, because only Kiwi's are known. Kiwi asks about 9% more than the airline: for Ryanair, whose own fares
 are known, that was so on 150 flights in December 2026, as long as there were enough seats. Without that part, most Wizz Air prices are
@@ -67,7 +67,7 @@ The fares are part of the app, so they need updating by hand: compare the table 
 11 December 2027, when the timetable changes, the app writes "about" with these fares too, until someone updates them.
 
 Night trains may take longer than your longest ride. Trains often show up last in a search, because
-Transitous, a volunteer project, answers slowly when asked a lot. The app makes at most 20 train searches per
+Transitous, a volunteer project, answers slowly when asked a lot. The app looks for trains on at most 20 routes and days per
 trip search, and assumes that trains run alike on all workdays and on both weekend days.
 
 **Expected trains:** Transitous has timetables for about 11 weeks ahead (as of December 2026), but cheap flights are often sold earlier. For
@@ -86,6 +86,14 @@ Trains count from and to the cities of 211 big airports, also where FlixBus does
 If the start or the destination has no station within about 5 km, the app takes the nearest one within about 20 km that a road
 leads to, such as Pontorson for Le Mont Saint-Michel. It adds the way between the two to the trip, with a time and a price guessed
 from the distance. It doesn't know whether a bus runs there, so look for one, or for a taxi, before you book.
+
+**Small places:** you can start from or go to any town, village or island, such as Hallstatt, Amalfi or Riquewihr. If FlixBus and the app's
+own list have no city with just that name, the app asks Transitous for places. To and from these, it also uses local buses, trams
+and ferries, as far as Transitous knows them, even if trains are off. Where it knows none, for example late in the evening, the last part
+is by taxi from a station or an airport, with a time by road and a guessed price, and the app says so. Transitous lacks some local companies, such as the
+buses of the Amalfi coast and the ferries to Hvar. There may be a ride after all, so look for one before you book.
+If there's no road either, the app finds no trips and suggests a bigger town nearby.
+Ferry prices are a guess too, fitted to the cheapest fares of six routes in Greece and Italy in 2026. The app leaves at least 20 minutes to board a ferry that sails for half an hour or more.
 
 **No night travel** leaves out trips that are on the move between 1:00 and 5:00 local time: buses, trains,
 flights and the way to or from an airport. Staying overnight in a city on the way is still fine.
@@ -283,7 +291,7 @@ Run `uv sync` once, then:
 | [Kiwi.com's public search server](https://www.kiwi.com/pages/mcp/) | Flights from all airlines | Free, no key |
 | Ryanair | Its own fares, sometimes a little cheaper than on Kiwi, and much cheaper with a change | Free |
 | FlixBus | Buses and reachable cities | Free |
-| [Transitous](https://transitous.org) | Train times, only in the app | Free, for open-source and non-commercial apps |
+| [Transitous](https://transitous.org) | Train times, and local buses and ferries for small places, only in the app | Free, for open-source and non-commercial apps |
 | [Ignav](https://ignav.com) | Optional second opinion or backup, only with `--ignav` | 1,000 free requests, once |
 
 Kiwi refuses searches that come too quickly, so the tool uses about 10 per trip search and
@@ -310,7 +318,7 @@ the live test, they don't use the network.
 
 The code is under the [MIT licence](LICENSE). That doesn't cover the data that the sites return.
 
-- Train times: [Transitous and its sources](https://transitous.org/sources/), including
+- Train, bus and ferry times and small places: [Transitous and its sources](https://transitous.org/sources/), including
   [OpenStreetMap](https://www.openstreetmap.org/copyright).
 - Airports: [OurAirports](https://ourairports.com/data/) (public domain), with some cities renamed.
 - Extra cities and the cities of big airports: [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), with some names changed.

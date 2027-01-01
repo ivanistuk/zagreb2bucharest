@@ -17,7 +17,8 @@ const val NIGHT_TO = 5
 /** The carrier of a transfer by taxi. */
 const val TAXI = "Taxi"
 
-enum class Mode { BUS, TRAIN, FLIGHT, TRANSFER }
+/** No leg is a [FERRY], but one of several vehicles can be: see [Leg.look]. */
+enum class Mode { BUS, TRAIN, FLIGHT, TRANSFER, FERRY }
 
 /** One vehicle within a leg, so a change on the way can be shown. */
 @Serializable
@@ -32,6 +33,8 @@ data class Segment(
     val arrive: ZonedDateTime,
     /** A night train, where you can lie down. */
     val sleeper: Boolean = false,
+    /** A bus or a ferry in a ride from a timetable, or a [Mode.TRANSFER] by taxi. Null for what the leg itself says. */
+    val vehicle: Mode? = null,
 )
 
 /** A price that a railway publishes, last [checked] on its site. The ticket has to be bought at least [daysAhead] days before the ride. */
@@ -78,6 +81,14 @@ data class Leg(
     /** The part of a ride that counts towards the longest one you accept: all but the night train. */
     val awake: Duration
         get() = segments.filter { it.sleeper }.fold(duration) { rest, s -> rest - Duration.between(s.depart, s.arrive) }
+
+    /** What to call it. A ride from a timetable, which is a [Mode.TRAIN], can also be mostly by bus or ferry. */
+    val look: Mode
+        get() {
+            val minutes = segments.groupBy { it.vehicle ?: mode }.mapValues { (_, all) -> all.sumOf { Duration.between(it.depart, it.arrive).toMinutes() } } - Mode.TRANSFER
+            if (mode != Mode.TRAIN || minutes.isEmpty()) return mode
+            return listOf(Mode.TRAIN, Mode.BUS, Mode.FERRY).first { 2 * (minutes[it] ?: -1) >= minutes.values.max() }
+        }
 
     /** A bus or a train, not the way to an airport. */
     val isRide: Boolean get() = mode == Mode.BUS || mode == Mode.TRAIN

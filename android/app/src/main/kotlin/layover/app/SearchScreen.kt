@@ -467,7 +467,7 @@ private fun CityScreen(label: String, known: List<Place>, find: suspend (String)
         delay(300) // wait for a pause in typing
         try {
             found = find(text.trim()).map(Place::of)
-            if (found.isEmpty()) message = "No city found. Try its local name."
+            if (found.isEmpty()) message = "No place found. Try its local name."
         } catch (e: SourceException) {
             found = emptyList()
             message = e.advice()
@@ -477,7 +477,7 @@ private fun CityScreen(label: String, known: List<Place>, find: suspend (String)
     Scaffold(topBar = { BackBar(label, onClose) }) { insets ->
         Column(Modifier.padding(insets).consumeWindowInsets(insets).imePadding().padding(horizontal = 20.dp)) {
             OutlinedTextField(
-                text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("City") }, singleLine = true, shape = RoundedCornerShape(14.dp),
+                text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("City, village or island") }, singleLine = true, shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false),
             )
             message?.let { Text(it, Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -293,6 +293,80 @@ class PlannerTest {
         assertEquals(1, planner(FakeTrains(listOf(BUDAPEST), listOf(early))).search(query { copy(avoidNight = true) }).trips.size)
     }
 
+    /** A village 17 km from Bucharest's airport, with a few rides between the two. */
+    private val village = smallPlace("Snagov", "RO", 44.71, 26.17)
+
+    private class Village(val rides: List<Leg>, val road: Boolean = true, last: LocalDate = LocalDate.MAX) : TrainSource by FakeTrains(emptyList(), emptyList(), last = last) {
+        val asked = mutableListOf<String>()
+        override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate) = emptyList<City>()
+        override suspend fun hasRoad(from: City, to: City) = road
+        override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate): List<Leg> {
+            asked += "${from.name} ${to.name} $day"
+            return rides.filter { it.depart.toLocalDate() == day && it.from == from.name }
+        }
+    }
+
+    private fun local(from: String, to: String, day: LocalDate, start: String, end: String, fare: Double = 8.0): Leg {
+        val segment = Segment("STV", "Bus 3", "", "", from, to, at(day, start), at(day, end), vehicle = Mode.BUS)
+        return Leg(Mode.TRAIN, from, to, segment.depart, segment.arrive, fare, "STV", "Bus 3", segments = listOf(segment))
+    }
+
+    private suspend fun toVillage(trains: TrainSource, vararg flights: Leg, q: Query = query { copy(destination = village, avoidNight = true) }) =
+        Planner(FakeGround(emptyList()), FakeFlights(flights.toList()), FakeFares(), trains).search(q)
+
+    @Test
+    fun `from the airport to a small place, only a real bus counts, or else a taxi`() = runTest {
+        fun flight(day: LocalDate, start: String, end: String) = single("ZAG", "OTP", day, start, end, 40.0)
+        val bus = local("Bucharest", "Snagov", FRIDAY, "13:30", "14:20")
+        val trains = Village(listOf(bus, local("Bucharest", "Snagov", FRIDAY, "11:00", "11:50"), local("Bucharest", "Snagov", FRIDAY, "15:00", "15:50")))
+        val noon = toVillage(trains, flight(FRIDAY, "10:00", "12:00"))
+        val trip = noon.trips.single()
+        assertEquals(listOf(Mode.TRANSFER, Mode.FLIGHT, Mode.TRANSFER, Mode.TRAIN), trip.legs.map { it.mode })
+        assertEquals(bus, trip.legs.last()) // the earlier one leaves no time if the flight is late
+        assertEquals(0.0, trip.legs[2].fare) // the stop is at the airport
+        assertEquals(listOf(Stay("Bucharest", 0, Duration.ofMinutes(50), "RO")), trip.stays)
+        assertTrue(noon.notes.isEmpty())
+
+        // Late in the evening, nothing runs any more.
+        val late = toVillage(trains, flight(FRIDAY, "19:00", "21:00"))
+        assertTrue(late.trips.single().legs.last().let { it.byTaxi && it.fare > 40 })
+        assertTrue(late.notes.single().startsWith("Where no bus or train to Snagov is known, that part is by taxi."))
+        // On an island, there's no taxi either.
+        assertTrue(toVillage(Village(trains.rides, road = false), flight(FRIDAY, "19:00", "21:00")).trips.isEmpty())
+        // It's dear, so it has to save a lot of time.
+        val slow = local("Bucharest", "Snagov", FRIDAY, "13:30", "16:30")
+        assertEquals(slow, toVillage(Village(listOf(slow)), flight(FRIDAY, "10:00", "12:00")).trips.single().legs.last())
+        assertTrue(toVillage(Village(listOf(slow)), flight(FRIDAY, "10:00", "12:00"), q = query { copy(destination = village, valuePerHour = 40.0) }).trips.single().legs.last().byTaxi)
+    }
+
+    @Test
+    fun `a trip can start with the only bus from a small place`() = runTest {
+        val out = single("OTP", "ZAG", FRIDAY, "15:00", "15:50", 40.0)
+        fun bus(start: String, end: String) = local("Snagov", "Bucharest", FRIDAY, start, end)
+        val rides = listOf(bus("09:30", "10:20"), bus("10:30", "11:20"), bus("11:30", "12:20"))
+        val q = query { copy(origin = village, destination = ZAGREB, adults = 2) }
+        val trip = toVillage(Village(rides), out, q = q).trips.single()
+        // 10 minutes to the terminal, 45 for a delay and 2 hours before the flight leave the second one.
+        assertEquals(listOf("10:30", "11:20"), trip.legs.first().let { listOf(it.depart, it.arrive) }.map { "${it.toLocalTime()}" })
+        assertEquals("Bucharest" to trip.legs[1], trip.via to trip.legs.single { it.to == "OTP" })
+        assertTrue(trip.squeezes.isEmpty())
+        // The bus of Friday says how it runs on the other Friday, too, and every weekday is asked about only once.
+        val trains = Village(rides)
+        val week = toVillage(trains, out, single("OTP", "ZAG", FRIDAY.plusWeeks(1), "15:00", "15:50", 40.0), q = q.copy(end = MONDAY.plusDays(13)))
+        assertEquals(listOf(FRIDAY, FRIDAY.plusWeeks(1)), week.trips.filter { it.legs.first().mode == Mode.TRAIN }.map { it.legs.first().segments.single().depart.toLocalDate() }.sorted())
+        assertEquals(listOf("Snagov Bucharest $FRIDAY"), trains.asked.filter { "$FRIDAY" in it || "${FRIDAY.plusWeeks(1)}" in it })
+    }
+
+    @Test
+    fun `a place that nothing is known to go to says so`() = runTest {
+        val hvar = smallPlace("Hvar", "HR", 43.173, 16.441)
+        val result = toVillage(Village(emptyList(), road = false), q = query { copy(origin = BUCHAREST, destination = hvar) })
+        assertEquals(listOf("No bus, train or ferry to Hvar is known. Try a bigger town nearby and look for the rest yourself."), result.notes)
+        // Its buses count as trains, so it needs them.
+        val without = toVillage(Village(emptyList()), q = query { copy(destination = village, trains = false) })
+        assertTrue(without.notes.any { it.startsWith("Only local buses, trains and ferries go to Snagov") })
+    }
+
     @Test
     fun `a country's trains are expected once its own timetable is over`() = runTest {
         val monday = MONDAY.plusWeeks(2)

@@ -1287,4 +1287,36 @@ class FormTest {
         assertEquals(settings, Json.decodeFromString<Settings>(Json.encodeToString(settings)))
         assertTrue(Json.decodeFromString<Settings>("""{"wizzClub":true}""").wizzClub)
     }
+
+    @Test
+    fun `a ride to a small place is called what it is`() {
+        fun part(number: String, from: String, to: String, start: Int, end: Int, vehicle: Mode?) = Segment("", number, "", "", from, to, at(1, start), at(1, end), vehicle = vehicle)
+        fun ride(vararg parts: Segment) = Leg(Mode.TRAIN, parts.first().fromCity, parts.last().toCity, parts.first().depart, parts.last().arrive, 30.0, changes = parts.size - 1, segments = parts.toList())
+        val fly = Leg(Mode.FLIGHT, "ZAG", "SZG", at(1, 8), at(1, 9), 50.0, "Ryanair")
+        fun trip(ride: Leg) = Trip(listOf(fly, Leg(Mode.TRANSFER, "SZG", "Salzburg", at(1, 9, 30), at(1, 9, 40), 0.0), ride), 2, listOf(Stay("Salzburg", 0, Duration.ofMinutes(80), "AT")))
+        val train = part("REX 3406", "Salzburg Hbf", "Obertraun", 11, 13, null)
+        val bus = part("Bus 542", "Obertraun", "Hallstatt", 13, 14, Mode.BUS)
+        val ferry = part("Ferry", "Hallstatt Bahnhof", "Hallstatt", 14, 15, Mode.FERRY)
+        val taxi = part("Taxi", "Obertraun", "Hallstatt", 13, 14, Mode.TRANSFER)
+        assertEquals(listOf("train", "bus", "bus", "ferry", "train", "bus"), listOf(listOf(train, bus), listOf(bus), listOf(bus, ferry), listOf(ferry), listOf(train, taxi), listOf(bus, taxi)).map { ride(*it.toTypedArray()).look.word() })
+        val byBus = trip(ride(bus))
+        assertEquals("Ryanair, then bus, via Salzburg", "${byBus.summary()}, ${byBus.route()}".plain())
+        assertEquals("3 h 20 min until the bus", byBus.pauseBefore(2)!!.plain())
+        val byFerry = trip(ride(part("M1", "Athens", "Piraeus", 11, 12, null), part("Ferry", "Piraeus", "Hydra", 12, 15, Mode.FERRY)))
+        assertEquals("Ryanair, then ferry", byFerry.summary()) // that's most of it
+        assertEquals("1 h 20 min until the train", byFerry.pauseBefore(2)!!.plain())
+        assertEquals(listOf("Bus from Obertraun"), byBus.rideTexts().map { it.second })
+        assertTrue(byBus.ticketsText()!!.startsWith("The bus and the flight are"))
+        assertEquals("Or 1 ferry", byBus.othersText(listOf(trip(ride(ferry)))))
+        assertEquals("Or 2 other buses and ferries", byBus.othersText(listOf(trip(ride(ferry)), byBus)))
+        // A taxi is a part of the ride, but drawn like any other way.
+        val late = trip(ride(train, taxi))
+        assertEquals("Includes a taxi for the last part", late.taxiText())
+        assertTrue(late.legs.last().taxiText()!!.startsWith("ZaBu knows no bus for the last part"))
+        assertTrue("with the taxi" in late.legs.last().trainPriceText())
+        assertEquals(listOf(Mode.FLIGHT, null, Mode.TRAIN, null), late.parts().map { it.mode })
+        assertEquals(listOf(null, null), listOf(byBus.taxiText(), byBus.legs.last().taxiText()))
+        fun byTaxi(hour: Int) = Trip(listOf(fly, Leg(Mode.TRANSFER, "SZG", "Hallstatt", at(1, hour), at(1, hour + 1), 95.0, TAXI)), 2).taxiText()
+        assertEquals(listOf("Includes about €95 for a taxi at night", "Includes about €95 for a taxi"), listOf(byTaxi(2), byTaxi(15)))
+    }
 }

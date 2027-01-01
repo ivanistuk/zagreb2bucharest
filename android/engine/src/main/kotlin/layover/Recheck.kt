@@ -65,7 +65,7 @@ class Rechecker(
         Mode.BUS -> ground.again(leg, adults)
         Mode.TRAIN -> (if (trains == null) leg else trains.again(leg, adults))?.let { Hzpp.again(it, adults, today()) }
         Mode.FLIGHT -> flight(leg, adults, cabinBag)
-        Mode.TRANSFER -> leg
+        Mode.TRANSFER, Mode.FERRY -> leg
     }
 
     private suspend fun flight(leg: Leg, adults: Int, cabinBag: Boolean): Leg? {

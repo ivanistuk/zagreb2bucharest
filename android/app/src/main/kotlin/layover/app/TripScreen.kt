@@ -254,9 +254,10 @@ private fun Journey(trip: Trip, chapters: List<Pair<Chapter, Mood>>, horizon: Ho
             return@forEachIndexed
         }
         val legs = (chapter.first..chapter.last).map { it to trip.legs[it] }
-        val view = when (legs.find { it.second.mode != Mode.TRANSFER }?.second?.mode) {
+        val view = when (legs.find { it.second.mode != Mode.TRANSFER }?.second?.look) {
             Mode.BUS -> View.BUS
             Mode.TRAIN -> View.TRAIN
+            Mode.FERRY -> View.FERRY
             else -> View.FLIGHT
         }
         Scene(mood, view, sides, Modifier.scene(horizon, number, mood, view)) {
@@ -337,6 +338,8 @@ private fun Transfer(leg: Leg, timed: Boolean) {
 private val Mode.icon get() = when (this) {
     Mode.TRAIN -> R.drawable.ic_train
     Mode.FLIGHT -> R.drawable.ic_flight
+    Mode.FERRY -> R.drawable.ic_ferry
+    Mode.TRANSFER -> R.drawable.ic_taxi
     else -> R.drawable.ic_bus
 }
 
@@ -344,7 +347,7 @@ private val Mode.icon get() = when (this) {
 @Composable
 private fun Ride(mode: Mode, ride: Segment, note: String? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(painterResource(mode.icon), contentDescription = null, Modifier.padding(top = 1.dp).size(20.dp))
+        Icon(painterResource((ride.vehicle ?: mode).icon), contentDescription = null, Modifier.padding(top = 1.dp).size(20.dp))
         Column {
             ride.title(mode).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
             Text(
@@ -400,16 +403,13 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
     val care = MaterialTheme.colorScheme.tertiary
     val flight = leg.mode == Mode.FLIGHT
     val discount = if (club) WizzClub.discount(leg, adults) else 0.0
-    val name = when (leg.mode) {
-        Mode.TRAIN -> "Train"
-        Mode.FLIGHT -> "Flight"
-        else -> "Bus"
-    }
     val first = leg.segments.firstOrNull().takeIf { !flight && leg.segments.size > 1 }
+    val vehicle = if (first == null) leg.look else first.vehicle ?: leg.mode
+    val name = vehicle.word().replaceFirstChar { it.uppercase() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.animateContentSize()) { // the seats take a moment to find out
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(leg.mode.icon), name, Modifier.padding(top = 1.dp).size(20.dp))
+                Icon(painterResource(vehicle.icon), name, Modifier.padding(top = 1.dp).size(20.dp))
                 Text(first?.title(leg.mode)?.ifEmpty { name } ?: leg.title(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Text(leg.priceText(club, adults), style = MaterialTheme.typography.titleMedium)
             }
@@ -425,7 +425,7 @@ private fun Ticket(leg: Leg, adults: Int, club: Boolean, now: Instant) {
                 seats.thenText(adults)?.let { Text(it, Modifier.padding(start = 30.dp), style = MaterialTheme.typography.bodyMedium, color = muted) }
             }
         }
-        leg.expectedText()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
+        listOfNotNull(leg.taxiText(), leg.expectedText()).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = care) }
         if (leg.mode == Mode.TRAIN) Text(
             listOf(leg.carrier.takeIf { leg.url.isEmpty() }.orEmpty(), leg.trainPriceText()).filter { it.isNotEmpty() }.joinToString(". "),
             style = MaterialTheme.typography.bodySmall, color = care,
@@ -452,6 +452,6 @@ private fun Place(stop: Stop, newDay: Boolean, big: Boolean) {
 fun TrainCredit() {
     val links = LocalUriHandler.current
     TextButton(onClick = { links.openUri("https://transitous.org/sources/") }, shape = RectangleShape, contentPadding = PaddingValues(0.dp)) {
-        Text("Train times from Transitous, with data from OpenStreetMap and others", style = MaterialTheme.typography.bodySmall)
+        Text("Timetables from Transitous, with data from OpenStreetMap and others", style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -6,6 +6,7 @@ import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -130,7 +131,8 @@ class DiskCache(private val folder: File?, private val now: () -> Long = System:
 /** Cached requests that stay gentle on sites we have no contract with. */
 class Http(
     private val cache: DiskCache,
-    private val client: OkHttpClient = OkHttpClient(),
+    // Transitous may need more than the usual ten seconds to look at a hundred cities.
+    private val client: OkHttpClient = OkHttpClient.Builder().readTimeout(20, TimeUnit.SECONDS).build(),
     private val parallelPerHost: Int = 3,
     private val pause: Duration = 1.5.seconds,
 ) {

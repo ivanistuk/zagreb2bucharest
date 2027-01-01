@@ -119,7 +119,7 @@ class LayoverViewModel(app: Application, private val saved: SavedStateHandle) : 
 
     fun edit(update: Form.() -> Form) = change { copy(form = form.update()) }
 
-    suspend fun findCities(text: String) = shared.flixbus.findCities(text)
+    suspend fun findCities(text: String) = shared.findCities(text)
 
     fun start(form: Form = settings.form) {
         val current = form.fromToday()

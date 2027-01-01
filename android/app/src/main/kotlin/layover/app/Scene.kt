@@ -140,7 +140,7 @@ fun SkyBar(horizon: Horizon, content: @Composable () -> Unit) {
 }
 
 /** What's to be seen at the lower edge of a scene, and how high the [ground] in it is. */
-enum class View(val height: Dp, val ground: Dp) { BUS(112.dp, 20.dp), TRAIN(112.dp, 20.dp), FLIGHT(112.dp, 0.dp), CITY(124.dp, 12.dp) }
+enum class View(val height: Dp, val ground: Dp) { BUS(112.dp, 20.dp), TRAIN(112.dp, 20.dp), FERRY(112.dp, 20.dp), FLIGHT(112.dp, 0.dp), CITY(124.dp, 12.dp) }
 
 /** What has to stay free at the left and the right, such as next to the camera when the phone is held sideways. */
 @Composable
@@ -179,9 +179,13 @@ private class Picture(private val area: Size, private val on: DrawScope) {
             moon(moon, light, 17 * dp)
         } else if (!mood.dark) drawCircle(SUN, 17 * dp, light)
         when (view) {
-            View.BUS, View.TRAIN -> {
+            View.BUS, View.TRAIN, View.FERRY -> {
                 hills(mood)
-                if (view == View.BUS) bus(mood) else train(mood)
+                when (view) {
+                    View.BUS -> bus(mood)
+                    View.TRAIN -> train(mood)
+                    else -> ferry(mood)
+                }
             }
             View.FLIGHT -> {
                 val ink = if (mood.dark) Color.White else Ink
@@ -229,6 +233,14 @@ private class Picture(private val area: Size, private val on: DrawScope) {
         drawLine(Color.White, Offset(0f, y(29f)), Offset(area.width, y(29f)), 1.5f * dp, alpha = .5f)
         for (car in 0..2) box(left + car * 53 * dp, 30f, 50f, Mode.TRAIN.color(), Ink)
         if (mood.dark) lights(left + 156 * dp, 30f)
+    }
+
+    private fun ferry(mood: Mood) = with(on) {
+        val left = x(.5f)
+        drawRect(mood.near, Offset(0f, y(34f)), Size(area.width, 34 * dp))
+        drawLine(Color.White, Offset(0f, y(33f)), Offset(area.width, y(33f)), 1.5f * dp, alpha = .5f)
+        box(left + 20 * dp, 42f, 56f, Color.White, Ink)
+        drawPath(Path().apply { moveTo(left, y(46f)); lineTo(left + 104 * dp, y(46f)); lineTo(left + 90 * dp, y(28f)); lineTo(left + 10 * dp, y(28f)); close() }, Mode.FERRY.color())
     }
 
     private fun clouds(color: Color) = with(on) {

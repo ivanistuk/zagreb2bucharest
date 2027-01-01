@@ -94,8 +94,9 @@ internal fun Trip.parts(): List<Part> {
         if (leg.mode == Mode.TRANSFER) pause(leg.duration)
         else if (leg.segments.size > 1) leg.segments.forEachIndexed { j, s ->
             if (j > 0) pause(Duration.between(leg.segments[j - 1].arrive, s.depart))
-            all += Part(leg.mode, Duration.between(s.depart, s.arrive))
-        } else all += Part(leg.mode, leg.duration)
+            val time = Duration.between(s.depart, s.arrive)
+            if (s.vehicle == Mode.TRANSFER) pause(time) else all += Part(s.vehicle ?: leg.mode, time)
+        } else all += Part(leg.look, leg.duration)
         last = leg.arrive
     }
     return all

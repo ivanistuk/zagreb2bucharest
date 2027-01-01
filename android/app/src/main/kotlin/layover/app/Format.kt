@@ -14,6 +14,7 @@ import layover.Airports
 import layover.KIWI_FEE
 import layover.Leg
 import layover.Mode
+import layover.NIGHT_TO
 import layover.OfflineException
 import layover.Seats
 import layover.Segment
@@ -73,7 +74,7 @@ fun Leg.expectedText(): String? = timesFrom?.let {
 /** Where the price of a train comes from, and what it takes to get it. */
 fun Leg.trainPriceText(): String {
     val known = tariff
-        ?: return "The price is a guess${if (segments.any { it.sleeper }) ", with a couchette" else ""}. The real one can differ a lot, so check it before booking anything."
+        ?: return "The price is a guess${if (segments.any { it.sleeper }) ", with a couchette" else ""}${if (taxiPart() != null) ", with the taxi" else ""}. The real one can differ a lot, so check it before booking anything."
     val inTime = when (known.daysAhead) {
         0 -> ""
         1 -> " Buy it by the day before. There are only so many tickets at this price."
@@ -128,9 +129,8 @@ fun SourceException.advice(): String =
 fun Trip.summary(): String = legs.filter { it.mode != Mode.TRANSFER }
     .joinToString(", then ") { leg ->
         when {
-            leg.mode == Mode.BUS -> "bus"
             leg.segments.any { it.sleeper } -> "night train"
-            leg.mode == Mode.TRAIN -> "train"
+            leg.isRide -> leg.look.word()
             else -> leg.carrier
         }
     }.replaceFirstChar { it.uppercase() }
@@ -155,11 +155,11 @@ fun Trip.route(): String {
     }
 }
 
-/** "other buses" or "trains", for [others] with the same flight as this trip. */
+/** "other buses", "trains" or "buses and ferries", for [others] with the same flight as this trip. */
 private fun Trip.kinds(others: List<Trip>, one: Boolean = false): String {
-    fun modes(trips: List<Trip>) = trips.flatMap { trip -> trip.legs.filter { it.isRide }.map { it.mode } }.toSet()
+    fun modes(trips: List<Trip>) = trips.flatMap { trip -> trip.legs.filter { it.isRide }.map { it.look } }.toSet()
     val kinds = modes(others)
-    val names = listOf(Mode.BUS to if (one) "bus" else "buses", Mode.TRAIN to if (one) "train" else "trains").filter { it.first in kinds }.joinToString(" and ") { it.second }
+    val names = listOf(Mode.BUS to "buses", Mode.TRAIN to "trains", Mode.FERRY to "ferries").filter { it.first in kinds }.joinToString(" and ") { (kind, all) -> if (one) kind.word() else all }
     return if (kinds.any { it in modes(listOf(this)) }) "other $names" else names
 }
 
@@ -173,7 +173,7 @@ fun Trip.othersText(others: List<Trip>): String? = when {
 /** "Saved", or "Saved with another bus" if it's one of the [others] with the same flight. Null if none of them [isSaved]. */
 fun Trip.savedText(others: List<Trip>, isSaved: (Trip) -> Boolean): String? {
     if (isSaved(this)) return SAVED
-    fun Trip.modes() = legs.filter { it.isRide }.map { it.mode }.toSet()
+    fun Trip.modes() = legs.filter { it.isRide }.map { it.look }.toSet()
     val modes = others.find(isSaved)?.modes() ?: return null
     return "$SAVED with " + modes.joinToString(" and ") { if (it in modes()) "another ${it.word()}" else "a ${it.word()}" }
 }
@@ -184,11 +184,11 @@ const val SAVED = "Saved"
 fun Trip.othersTitle(others: List<Trip>): String =
     kinds(others).replaceFirstChar { it.uppercase() } + if (legs.filter { it.mode == Mode.FLIGHT }.sumOf { it.changes + 1 } == 1) " for this flight" else " for these flights"
 
-/** When each bus or train runs, and at which stop you change to or from the flight. */
+/** When each ride runs, and at which stop you change to or from the flight. */
 fun Trip.rideTexts(): List<Pair<String, String>> = legs.mapIndexedNotNull { i, leg ->
     if (!leg.isRide) return@mapIndexedNotNull null
     val end = if (leg.arrive.toLocalDate() == leg.depart.toLocalDate()) leg.arrive.time() else leg.arrive.dayAndTime()
-    "${leg.depart.dayAndTime()}$NBSP– $end" to (if (leg.mode == Mode.TRAIN) "Train" else "Bus") + if (legs.take(i).none { it.mode == Mode.FLIGHT }) " to ${leg.to}" else " from ${leg.from}"
+    "${leg.depart.dayAndTime()}$NBSP– $end" to leg.look.word().replaceFirstChar { it.uppercase() } + if (legs.take(i).none { it.mode == Mode.FLIGHT }) " to ${leg.to}" else " from ${leg.from}"
 }
 
 /** Airlines name a city, but for these the airport matters: Bergamo is 50 km from Milan. */
@@ -217,8 +217,18 @@ fun Leg.transferText(): String {
     }
 }
 
-/** "Includes about €18 for a taxi at night", or null when there's none. */
-fun Trip.taxiText(): String? = legs.filter { it.byTaxi }.takeIf { it.isNotEmpty() }?.let { "Includes about ${euros(it.sumOf(Leg::fare))} for a taxi at night" }
+/** "Includes about €18 for a taxi at night" or "Includes a taxi for the last part", or null when there's none. */
+fun Trip.taxiText(): String? {
+    val taxis = legs.filter { it.byTaxi }
+    if (taxis.isNotEmpty()) return "Includes about ${euros(taxis.sumOf(Leg::fare))} for a taxi" + if (taxis.all { it.depart.hour < NIGHT_TO }) " at night" else ""
+    return legs.firstNotNullOfOrNull { it.taxiPart() }?.let { "Includes a taxi for the $it part" }
+}
+
+/** The "first" or "last" part of a ride if that's by taxi. */
+private fun Leg.taxiPart(): String? = if (segments.firstOrNull()?.vehicle == Mode.TRANSFER) "first" else if (segments.lastOrNull()?.vehicle == Mode.TRANSFER) "last" else null
+
+/** What to do about the part of a ride that takes a taxi, or null if none does. */
+fun Leg.taxiText(): String? = taxiPart()?.let { "ZaBu knows no bus for the $it part at this hour, so it's by taxi. Look for a bus first, or order the taxi ahead." }
 
 /** "Includes about €48 for UK travel permits", or null when none are needed. */
 fun Trip.permitText(): String? = if (ukEntry == null) null else "Includes about ${euros(ukPermits)} for ${if (adults == 1) "a UK travel permit" else "UK travel permits"}"
@@ -261,7 +271,7 @@ fun List<Trip>.stayText(): String =
 /** Why a missed connection costs you, or null when there's only one ride or flight. */
 fun Trip.ticketsText(): String? {
     if (main.size < 2) return null
-    val rides = main.filter { it.isRide }.map { if (it.mode == Mode.TRAIN) "train" else "bus" }
+    val rides = main.filter { it.isRide }.map { it.look.word() }
     val flights = if (main.filter { it.mode == Mode.FLIGHT }.sumOf { maxOf(1, it.tickets.size) } == 1) "the flight" else "the two flights"
     val all = when (rides.size) {
         0 -> flights.replaceFirstChar { it.uppercase() }
@@ -323,8 +333,7 @@ fun Trip.pauseBefore(i: Int): String? {
         pause.toMinutes() < 5 -> null
         stay != null -> "${pause.short()} in ${stay.city}"
         legs[i].mode == Mode.FLIGHT -> "${pause.short()} until the flight"
-        legs[i].mode == Mode.BUS -> "${pause.short()} until the bus"
-        legs[i].mode == Mode.TRAIN -> "${pause.short()} until the train"
+        legs[i].isRide -> "${pause.short()} until the ${(legs[i].segments.firstOrNull()?.vehicle ?: legs[i].mode).word()}"
         else -> "${pause.short()} to leave the airport"
     }
 }

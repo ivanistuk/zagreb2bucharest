@@ -12,6 +12,7 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -41,7 +42,32 @@ interface TrainSource {
 
     /** The nearest station of a [city] that has none of its own, or null if it has one or if none is near. */
     suspend fun stationNear(city: City): Station? = null
+
+    /** Villages and small towns with this name, or one like it. */
+    suspend fun places(text: String): List<City> = emptyList()
+
+    /** Whether a taxi could get from one place to the other, which aren't far apart. */
+    suspend fun hasRoad(from: City, to: City): Boolean = true
 }
+
+/**
+ * The cities that [ground] knows by this name. If none of them is called just that, then also small places, which only [trains] knows.
+ * A neighbour that buses go to doesn't hide them.
+ */
+suspend fun findCities(text: String, ground: GroundSource, trains: TrainSource?): List<City> {
+    val cities = ground.findCities(text)
+    if (trains == null || MoreCities.has(cities, text)) return cities
+    val places = try {
+        trains.places(text).filter { place -> cities.none { distanceKm(it.lat, it.lon, place.lat, place.lon) < SAME_PLACE_KM } }
+    } catch (e: SourceException) {
+        if (cities.isEmpty()) throw e
+        emptyList()
+    }
+    val (named, others) = places.partition { MoreCities.has(listOf(it), text) }
+    return named + cities + others
+}
+
+private const val SAME_PLACE_KM = 5.0
 
 /** A station outside of a city, [km] away by road. The [place] is the city as if it were there, with the name of the station. */
 data class Station(val place: City, val km: Double)
@@ -83,6 +109,12 @@ private const val GERMAN_LEAST = 7.0
 internal fun swissEstimate(km: Double): Double = (20 + 0.45 * km).roundToInt().toDouble()
 
 /**
+ * The same for a ferry, which costs far more than a train. Fitted to the cheapest fares for 2026 that ferryhopper.com, capri.com and grandpl.com
+ * name: Piraeus to Aegina EUR 10, to Hydra 40, to Paros 41 to 51 and to Naxos 53, Naples to Ischia 17 and to Capri 25.
+ */
+internal fun ferryEstimate(km: Double): Double = (3 + 0.5 * minOf(km, 60.0) + 0.15 * maxOf(km - 60, 0.0)).roundToInt().toDouble()
+
+/**
  * Trains from Transitous, a volunteer-run service with timetables from all over
  * Europe. It's free for open-source, non-commercial apps that say in [agent] how
  * to reach their author (https://transitous.org/api/), up to 720 searches a day.
@@ -118,12 +150,12 @@ class Transitous(
         if (empty <= full) return last
         val here = station(city)
         suspend fun count(day: LocalDate, modes: String) = ask("v6/stoptimes", mapOf(
-            "center" to "${here.lat},${here.lon}", "radius" to "600", "mode" to modes, "direction" to "LATER", "n" to "1",
+            "center" to "${here.lat},${here.lon}", "radius" to if (city.isSmall) "1000" else "600", "mode" to modes, "direction" to "LATER", "n" to "1",
             "time" to day.atTime(5, 0).atZone(city.zone).toInstant().toString(), "window" to "${Duration.ofHours(16).seconds}"), 1) { it.jsonObject.list("stopTimes").size }
 
         // Around a big station, the timetables of its suburban trains are often shorter. They don't say much about the others.
         val fast = LONG_DISTANCE.joinToString(",")
-        val modes = if (count(full, fast) >= ENOUGH) fast else "$fast,REGIONAL_RAIL"
+        val modes = if (city.isSmall) LOCAL else if (count(full, fast) >= ENOUGH) fast else "$fast,REGIONAL_RAIL"
         val usual = count(full, modes).takeIf { it > 0 } ?: return last
         suspend fun runs(day: LocalDate) = count(day, modes) * FEW >= usual
         if (runs(empty)) return last
@@ -135,17 +167,42 @@ class Transitous(
         return full
     }
 
+    override suspend fun places(text: String): List<City> {
+        if (text.length < SHORTEST_NAME) return emptyList()
+        val found = ask("v1/geocode", mapOf("text" to text, "language" to "en", "type" to "PLACE"), 30) { answer ->
+            answer.jsonArray.map { it.jsonObject }.mapNotNull { place ->
+                val kind = place.textOrNull("category").orEmpty()
+                val country = place.textOrNull("country").takeIf { it in Airports.zones } ?: return@mapNotNull null
+                if (kind !in SETTLEMENTS && !kind.startsWith("place_") && kind != ISLAND) return@mapNotNull null
+                val region = place.list("areas").map { it.jsonObject }.find { it.number("adminLevel") == REGION_LEVEL }?.textOrNull("name").orEmpty()
+                Triple(smallPlace(place.text("name"), country, place.number("lat")!!, place.number("lon")!!), region, kind == ISLAND)
+            }
+        }
+        // An island often has a town of the same name, which is where you get to.
+        val places = found.sortedBy { it.third }.fold(emptyList<Triple<City, String, Boolean>>()) { all, place ->
+            if (all.any { (it, _) -> distanceKm(it.lat, it.lon, place.first.lat, place.first.lon) < if (place.third) ISLAND_KM else SAME_PLACE_KM }) all else all + place
+        }
+        return places.map { (place, region) ->
+            if (region.isNotEmpty() && places.count { it.first.name == place.name && it.first.country == place.country } > 1) place.copy(name = "${place.name} ($region)") else place
+        }
+    }
+
+    override suspend fun hasRoad(from: City, to: City): Boolean = drive(from.lat, from.lon, to) != null
+
     override suspend fun reachable(city: City, among: List<City>, arriving: Boolean, q: Query, lastDay: LocalDate): List<City> = coroutineScope {
         val day = minOf(typicalDay(q.start), lastDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.WEDNESDAY)))
+        // The last kilometres to a small place may be by taxi.
+        val modes = if (city.isSmall) LOCAL else SEATED
+        val road = if (city.isSmall) driveToStation(city) else 0
         val limit = (q.maxRideHours * 60).toInt()
         val here = station(city) // looked up once, before the searches that all need it
         val near = among.map { it to distanceKm(city.lat, city.lon, it.lat, it.lon) }.sortedBy { it.second }
         fun within(km: Double) = near.filter { it.second <= km }.map { it.first }.take(MOST_CITIES)
 
         val seated = (if (arriving) ARRIVALS else DEPARTURES).map { hour ->
-            async { minutes(here, city.zone, within(q.maxRideHours * KM_PER_HOUR), day, hour, arriving, limit + HOURS_APART * 60, SEATED) }
+            async { minutes(here, city.zone, within(q.maxRideHours * if (city.isSmall) LOCAL_KM_PER_HOUR else KM_PER_HOUR), day, hour, arriving, limit + HOURS_APART * 60, modes, road) }
         }
-        val sleeper = async { if (q.avoidNight) emptyMap() else minutes(here, city.zone, within(SLEEPER_KM), day, if (arriving) 11 else 18, arriving, SLEEPER_LIMIT, SLEEPER) }
+        val sleeper = async { if (q.avoidNight) emptyMap() else minutes(here, city.zone, within(SLEEPER_KM), day, if (arriving) 11 else 18, arriving, SLEEPER_LIMIT, SLEEPER, road) }
 
         val found = mutableMapOf<City, Int>()
         for ((c, time) in seated.awaitAll().flatMap { it.entries }) found[c] = minOf(time, found[c] ?: time)
@@ -160,17 +217,19 @@ class Transitous(
         byDay.map { (c, time) -> c.reached(time, false) } + byNight.map { (c, time) -> c.reached(time, true) }
     }
 
-    /** The quickest trip to each city, counted from [hour] or, when [arriving], back from it. */
+    /** The quickest trip to each city, counted from [hour] or, when [arriving], back from it. A taxi may take [road] seconds for the last part. */
     private suspend fun minutes(
-        here: Point, zone: ZoneId, others: List<City>, day: LocalDate, hour: Int, arriving: Boolean, limit: Int, modes: String,
+        here: Point, zone: ZoneId, others: List<City>, day: LocalDate, hour: Int, arriving: Boolean, limit: Int, modes: String, road: Int,
     ): Map<City, Int> {
         if (others.isEmpty()) return emptyMap()
+        val least = if (road > 0) "$road" else "900"
         return ask("experimental/one-to-many-intermodal", mapOf(
             "one" to "${here.lat};${here.lon}", "many" to others.joinToString(",") { "${it.lat};${it.lon}" },
             "time" to day.atTime(hour, 0).atZone(zone).toInstant().toString(), "arriveBy" to "$arriving",
-            "maxTravelTime" to "$limit", "transitModes" to modes, "maxDirectTime" to "0", "maxTransfers" to "4",
+            "maxTravelTime" to "$limit", "transitModes" to modes, "maxDirectTime" to "0", "maxTransfers" to mostTransfers(modes == LOCAL),
             // The others are given by their centre, so allow half an hour between that and the station.
-            "maxPreTransitTime" to if (arriving) "1800" else "900", "maxPostTransitTime" to if (arriving) "900" else "1800"), 30) { answer ->
+            "maxPreTransitTime" to if (arriving) "1800" else least, "maxPostTransitTime" to if (arriving) least else "1800") +
+            if (road > 0) mapOf((if (arriving) "postTransitModes" else "preTransitModes") to CAR) else emptyMap(), 30) { answer ->
             others.zip(answer.jsonObject.list("transit_durations")).mapNotNull { (other, options) ->
                 options.jsonArray.mapNotNull { it.jsonObject.number("duration") }.minOrNull()?.let { other to (it / 60).toInt() }
             }.toMap()
@@ -181,22 +240,37 @@ class Transitous(
      * The main station of a city, or its centre if none is known. Searching from the exact spot is far quicker.
      * In a town with regional trains only, all stations matter about as much, so one in the middle comes before one in the next village.
      */
-    private suspend fun station(city: City): Point =
+    private suspend fun station(city: City): Point = if (city.isSmall || city.isAirport) Point(city.lat, city.lon) else
         stops(city, STATION_KM).maxWithOrNull(compareBy({ it.longDistance }, { if (it.longDistance) it.importance else it.importance / (1 + it.km) }))?.let { Point(it.lat, it.lon) } ?: Point(city.lat, city.lon)
 
     override suspend fun stationNear(city: City): Station? {
-        if (stops(city, STATION_KM).isNotEmpty()) return null
+        if (city.isSmall || stops(city, STATION_KM).isNotEmpty()) return null
         val nearest = stops(city, FAR_STATION_KM).minByOrNull { it.km } ?: return null
         val km = roadKm(nearest, city) ?: return null
         return Station(city.copy(name = nearest.name, lat = nearest.lat, lon = nearest.lon), km)
     }
 
-    /** How far it is by bike, as Transitous has no cars. Null if there's no road, as between an island and a station on the coast. */
-    private suspend fun roadKm(from: Stop, to: City): Double? = ask("v6/plan", mapOf(
-        "fromPlace" to "${from.lat},${from.lon}", "toPlace" to "${to.lat},${to.lon}", "directModes" to "BIKE", "maxDirectTime" to "$LONGEST_BIKE",
+    /** How far it is by bike, which also gets to places without cars, like Mont-Saint-Michel. Null if there's no road, as between an island and a station on the coast. */
+    private suspend fun roadKm(from: Stop, to: City): Double? =
+        direct(from.lat, from.lon, to, "BIKE", LONGEST_BIKE).minOfOrNull { legs -> legs.sumOf { it.number("distance") ?: 0.0 } / 1000 }?.takeIf { it > 0 }
+
+    /** How many seconds it takes by car, or null if there's no road. Looking further than needed takes the server up to twenty seconds. */
+    private suspend fun drive(lat: Double, lon: Double, to: City): Int? {
+        val longest = (900 + 150 * distanceKm(lat, lon, to.lat, to.lon)).roundToInt().coerceIn(1800, LONGEST_TAXI)
+        return direct(lat, lon, to, CAR, longest).minOfOrNull { legs -> legs.sumOf { it.number("duration") ?: 0.0 } }?.toInt()
+    }
+
+    /** The legs of each way there by road only. */
+    private suspend fun direct(lat: Double, lon: Double, to: City, mode: String, longest: Int): List<List<JsonObject>> = ask("v6/plan", mapOf(
+        "fromPlace" to "$lat,$lon", "toPlace" to "${to.lat},${to.lon}", "directModes" to mode, "maxDirectTime" to "$longest",
         "searchWindow" to "60", "numItineraries" to "1", "transitModes" to "HIGHSPEED_RAIL"), 30) { answer ->
-        answer.jsonObject.list("direct").map { it.jsonObject.list("legs") }.filter { legs -> legs.all { it.jsonObject.text("mode") in ON_ROADS } }
-            .minOfOrNull { legs -> legs.sumOf { it.jsonObject.number("distance") ?: 0.0 } / 1000 }?.takeIf { it > 0 }
+        answer.jsonObject.list("direct").map { way -> way.jsonObject.list("legs").map { it.jsonObject } }.filter { legs -> legs.all { it.text("mode") in ON_ROADS } }
+    }
+
+    /** How many seconds a taxi between a small place and a station may take: a bit more than to the nearest one. */
+    private suspend fun driveToStation(city: City): Int {
+        val nearest = stops(city, FAR_STATION_KM).minByOrNull { it.km } ?: return USUAL_DRIVE
+        return drive(nearest.lat, nearest.lon, city)?.plus(300)?.coerceIn(SHORTEST_DRIVE, LONGEST_DRIVE) ?: USUAL_DRIVE
     }
 
     /** A station [km] from the centre. */
@@ -222,9 +296,12 @@ class Transitous(
     override suspend fun rides(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate): List<Leg> {
         val legs = all(from, to, day, adults, like)
         return legs.filter { a ->
-            legs.none { b -> b !== a && b.depart >= a.depart && b.arrive <= a.arrive && b.changes <= a.changes && b.awake <= a.awake }
+            legs.none { b -> b !== a && b.depart >= a.depart && b.arrive <= a.arrive && b.changes <= a.changes && b.awake <= a.awake && b.byRoad <= a.byRoad }
         }
     }
+
+    /** How long a taxi takes at its start or end. That's dear, so quicker isn't always better. */
+    private val Leg.byRoad: Duration get() = segments.filter { it.vehicle == Mode.TRANSFER }.fold(Duration.ZERO) { all, s -> all + Duration.between(s.depart, s.arrive) }
 
     override suspend fun again(ride: Leg, adults: Int): Leg? {
         val (from, to) = ride.takeIf { it.expected }?.ends() ?: return ride
@@ -244,67 +321,121 @@ class Transitous(
     }
 
     private suspend fun all(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate = day): List<Leg> {
+        if (!from.isSmall && !to.isSmall) return plan(from, to, day, adults, like, SEATED)
+        val whole = plan(from, to, day, adults, like, LOCAL)
+        // Buses to a small place may stop early, or nobody knows them. Then it's a taxi from a station nearby, as there's hardly one at a bus stop.
+        val near = driveToStation(if (to.isSmall) to else from)
+        suspend fun withTaxi(modes: String, drive: Int = near) = plan(from, to, day, adults, like, modes, drive)
+        fun Leg.fromStation() = segments.filter { it.vehicle != Mode.TRANSFER }.let { (if (to.isSmall) it.last() else it.first()).vehicle == null }
+        val rest = if (from.isAirport || to.isAirport || from.isSmall && to.isSmall) withTaxi(LOCAL).let { all -> all.filter { it.fromStation() }.ifEmpty { all.takeIf { whole.isEmpty() }.orEmpty() } }
+        else withTaxi(SEATED).ifEmpty { if (whole.isEmpty()) withTaxi(LOCAL, USUAL_DRIVE) else emptyList() }
+        return (whole + rest).distinctBy { it.depart to it.arrive }
+    }
+
+    private suspend fun plan(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate, modes: String, drive: Int = 0): List<Leg> {
+        val rides = plan(from, to, day, adults, like, modes, drive, change = 0)
+        if (rides.none { it.hurries }) return rides
+        return (rides + plan(from, to, day, adults, like, modes, drive, change = TO_FERRY)).filter { !it.hurries }.distinctBy { it.depart to it.arrive }
+    }
+
+    /** Whether it leaves just minutes to board a ferry. Only the short ones wait for a train. */
+    private val Leg.hurries: Boolean
+        get() = segments.zipWithNext().any { (a, b) ->
+            b.vehicle == Mode.FERRY && Duration.between(b.depart, b.arrive).toMinutes() >= LONG_FERRY && Duration.between(a.arrive, b.depart).toMinutes() < TO_FERRY
+        }
+
+    /** At least [change] minutes for each change, or as many as the timetable says. */
+    private suspend fun plan(from: City, to: City, day: LocalDate, adults: Int, like: LocalDate, modes: String, drive: Int, change: Int): List<Leg> {
         val a = station(from)
         val b = station(to)
+        fun lastPart(city: City, side: String) = if (drive > 0 && city.isSmall) mapOf("${side}TransitModes" to CAR, "max${side.replaceFirstChar(Char::uppercase)}TransitTime" to "$drive") else emptyMap()
         return ask("v6/plan", mapOf(
-            "fromPlace" to "${a.lat},${a.lon}", "toPlace" to "${b.lat},${b.lon}", "maxTransfers" to "4", "maxDirectTime" to "0",
+            "fromPlace" to "${a.lat},${a.lon}", "toPlace" to "${b.lat},${b.lon}", "maxTransfers" to mostTransfers(modes == LOCAL), "maxDirectTime" to "0",
             "time" to like.atTime(LocalTime.MIDNIGHT).atZone(from.zone).toInstant().toString(),
             "searchWindow" to "86400", "timetableView" to "true", "numItineraries" to "1", "detailedLegs" to "false",
-            "transitModes" to "$SEATED,NIGHT_RAIL"), 7) { answer ->
+            "transitModes" to "$modes,NIGHT_RAIL") + lastPart(from, "pre") + lastPart(to, "post") + if (change > 0) mapOf("minTransferTime" to "$change") else emptyMap(), 7) { answer ->
             val legs = answer.jsonObject.list("itineraries").mapNotNull { leg(it.jsonObject, from, to, adults, ChronoUnit.DAYS.between(like, day)) }
                 .filter { it.depart.toLocalDate() == day }.distinctBy { it.depart to it.arrive }
             if (like == day) legs else legs.map { it.copy(timesFrom = like, id = "${from.asText()};${to.asText()}") }
         }
     }
 
-    private fun City.asText() = "$lat,$lon,$country"
+    private fun mostTransfers(local: Boolean) = if (local) "5" else "4"
+
+    private fun City.asText() = "$lat,$lon,$country" + if (isSmall) ",$PLACE" else if (isAirport) ",${id.takeLast(3)}" else ""
 
     /** Where an expected train was looked for. */
     private fun Leg.ends(): Pair<City, City>? {
-        val (a, b) = id.split(";").map { it.split(",") }.takeIf { ends -> ends.size == 2 && ends.all { it.size == 3 } } ?: return null
-        fun city(name: String, end: List<String>) = City("", name, end[2], end[0].toDouble(), end[1].toDouble())
+        val (a, b) = id.split(";").map { it.split(",") }.takeIf { ends -> ends.size == 2 && ends.all { it.size >= 3 } } ?: return null
+        fun city(name: String, end: List<String>): City {
+            val place = smallPlace(name, end[2], end[0].toDouble(), end[1].toDouble())
+            return if (end.last() == PLACE) place else Airports[end.last()]?.asStop() ?: place.copy(id = "")
+        }
         return city(from, a) to city(to, b)
     }
 
     /** With all times moved [later] by some days. */
     private fun leg(itinerary: JsonObject, from: City, to: City, adults: Int, later: Long): Leg? {
         val parts = itinerary.list("legs").map { it.jsonObject }
-        // Getting to and from the station by foot or metro isn't part of the ride.
-        val first = parts.indexOfFirst { it.text("mode") in TRAINS }
-        val last = parts.indexOfLast { it.text("mode") in TRAINS }
+        // Getting to and from the station by foot or metro isn't part of the ride. To a small place, all but walking is.
+        val local = from.isSmall || to.isSmall
+        fun counts(part: JsonObject) = part.text("mode") in TRAINS || local && part.text("mode") !in ON_ROADS
+        val first = parts.indexOfFirst(::counts)
+        val last = parts.indexOfLast(::counts)
         if (first < 0) return null
-        val used = parts.subList(first, last + 1).filter { it.text("mode") != "WALK" }
+        val used = parts.subList(first, last + 1).filter { it.text("mode") !in ON_ROADS }
         if (used.any { it.textOrNull("cancelled") == "true" }) return null
-        val segments = used.map { p ->
+        val rides = used.map { p ->
             val a = p.getValue("from").jsonObject
             val b = p.getValue("to").jsonObject
             Segment(
-                p.textOrNull("agencyName").orEmpty(), p.textOrNull("displayName") ?: p.textOrNull("routeShortName").orEmpty(),
+                p.textOrNull("agencyName").orEmpty(), name(p.text("mode"), p.textOrNull("displayName") ?: p.textOrNull("routeShortName").orEmpty()),
                 "", "", a.text("name"), b.text("name"),
                 time(p.text("scheduledStartTime"), a, from).plusDays(later), time(p.text("scheduledEndTime"), b, to).plusDays(later), p.text("mode") == "NIGHT_RAIL",
+                when (p.text("mode")) { "BUS", "COACH" -> Mode.BUS; "FERRY" -> Mode.FERRY; else -> null },
             )
         }
+        val before = taxi(parts.take(first)) { time -> rides.first().let { Segment("", TAXI, "", "", from.name, it.fromCity, it.depart - time - TO_TAXI, it.depart - TO_TAXI, vehicle = Mode.TRANSFER) } }
+        val after = taxi(parts.drop(last + 1)) { time -> rides.last().let { Segment("", TAXI, "", "", it.toCity, to.name, it.arrive + TO_TAXI, it.arrive + TO_TAXI + time, vehicle = Mode.TRANSFER) } }
+        val taxis = listOfNotNull(before, after)
+        val segments = listOfNotNull(before?.first) + rides + listOfNotNull(after?.first)
         val sleeps = segments.any { it.sleeper && Duration.between(it.depart, it.arrive).toHours() >= 5 }
+        val (ferries, others) = used.partition { it.text("mode") == "FERRY" }
+        val sea = ferries.map { p -> p.getValue("from").jsonObject.let { a -> p.getValue("to").jsonObject.let { b -> distanceKm(a.number("lat")!!, a.number("lon")!!, b.number("lat")!!, b.number("lon")!!) } } }
         val leg = Leg(
             Mode.TRAIN, segments.first().fromCity, segments.last().toCity, segments.first().depart, segments.last().arrive,
-            overSwissBorder(used, from, to)?.let { it * adults }
-                ?: price(from, to, sleeps, adults, segments.first().depart.toLocalDate(), fast = used.any { it.text("mode") in LONG_DISTANCE }),
+            taxis.sumOf { it.second } * ((adults + TAXI_SEATS - 1) / TAXI_SEATS) + sea.sumOf(::ferryEstimate) * adults + if (others.isEmpty()) 0.0 else overSwissBorder(used, from, to)?.let { it * adults }
+                ?: price(from, to, sleeps, adults, segments.first().depart.toLocalDate(), fast = used.any { it.text("mode") in LONG_DISTANCE }, sea.sum()),
             segments.map { it.carrier }.filter { it.isNotEmpty() }.distinct().joinToString(" + "),
             segments.map { it.number }.filter { it.isNotEmpty() }.joinToString(" + "),
             segments.size - 1, segments,
             // The German timetable names no sites, but Deutsche Bahn sells tickets for nearly all trains there.
             url = used.first().textOrNull("agencyUrl").orEmpty().takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: if (GERMANY in listOf(from.country, to.country)) BAHN else "",
         )
-        val route = Hzpp.route(from, to).takeIf { !sleeps } ?: return leg
+        val route = Hzpp.route(from, to).takeIf { !sleeps && !local } ?: return leg
         // A last hop from one station of the city to another, as in Budapest, doesn't count as a change.
         val changes = used.indexOfFirst { p -> p.getValue("to").jsonObject.let { Hzpp.Place(it.number("lat")!!, it.number("lon")!!) }.isIn(to) }
         return route.tariff(leg, from, if (changes < 0) leg.changes else changes, today())?.let { leg.copy(tariff = it, url = route.url) } ?: leg
     }
 
-    /** For the whole party: what HŽPP asks on this route, if it's known, or else a guess. */
-    private fun price(a: City, b: City, sleeper: Boolean, adults: Int, day: LocalDate, fast: Boolean = false): Double {
-        Hzpp.route(a, b).takeIf { !sleeper }?.let { return it.price(adults, day, today()) }
-        val km = distanceKm(a.lat, a.lon, b.lat, b.lon)
+    /** What [make] builds from the time that the [way] from or to a station takes, and what one taxi costs there. Null if it's a walk. */
+    private fun taxi(way: List<JsonObject>, make: (Duration) -> Segment): Pair<Segment, Double>? {
+        val km = way.filter { it.text("mode") == "CAR" }.sumOf { it.number("distance") ?: 0.0 } / 1000
+        if (km < LONGEST_WALK_KM) return null
+        return make(Duration.ofMinutes((way.sumOf { it.number("duration") ?: 0.0 } / 60).roundToLong())) to taxiEstimate(km / 1.3) // that's for distances as the crow flies
+    }
+
+    /** What a bus or a ferry is called, as its [line] may be just a number or a list of all stops. Trains have names of their own. */
+    private fun name(mode: String, line: String): String {
+        val word = WORDS[mode] ?: return line
+        val known = line.length in 1..LONGEST_LINE && (mode != "FERRY" || line.any { it.isLetter() })
+        return if (!known) word else if (line.contains(word, ignoreCase = true)) line else "$word $line"
+    }
+
+    /** For the whole party: what HŽPP asks on this route, if it's known, or else a guess. Without the part by [sea]. */
+    private fun price(a: City, b: City, sleeper: Boolean, adults: Int, day: LocalDate, fast: Boolean = false, sea: Double = 0.0): Double {
+        Hzpp.route(a, b).takeIf { !sleeper && !a.isSmall && !b.isSmall }?.let { return it.price(adults, day, today()) }
+        val km = (distanceKm(a.lat, a.lon, b.lat, b.lon) - sea).coerceAtLeast(0.0)
         if (!sleeper && a.country == SWITZERLAND && b.country == SWITZERLAND) return adults * swissEstimate(km)
         // Regional trains cost the same every day.
         val german = fast && !sleeper && GERMANY in listOf(a.country, b.country)
@@ -344,6 +475,16 @@ class Transitous(
         val TRAINS = setOf("HIGHSPEED_RAIL", "LONG_DISTANCE", "REGIONAL_RAIL", "SUBURBAN", "NIGHT_RAIL")
         const val SEATED = "HIGHSPEED_RAIL,LONG_DISTANCE,REGIONAL_RAIL,SUBURBAN,SUBWAY"
         const val SLEEPER = "NIGHT_RAIL,SUBURBAN,SUBWAY"
+        const val LOCAL = "$SEATED,BUS,COACH,FERRY,TRAM,FUNICULAR,AERIAL_LIFT" // all that may run to a small place
+        val WORDS = mapOf("BUS" to "Bus", "COACH" to "Bus", "FERRY" to "Ferry", "TRAM" to "Tram", "FUNICULAR" to "Funicular", "AERIAL_LIFT" to "Cable car")
+        const val LONGEST_LINE = 12
+        const val PLACE = "place"
+
+        const val SHORTEST_NAME = 3
+        val SETTLEMENTS = setOf("city", "town", "village")
+        const val ISLAND = "island"
+        const val ISLAND_KM = 15.0
+        const val REGION_LEVEL = 4.0
 
         /** A timetable has ended when there's less than a third of what usually leaves. */
         const val FEW = 3
@@ -361,7 +502,18 @@ class Transitous(
         const val STATION_KM = 5.0 // how far from the centre a main station may be
         const val FAR_STATION_KM = 20.0 // and the nearest one of a place without any
         const val LONGEST_BIKE = 5400 // seconds, which is a bit over 20 km
-        val ON_ROADS = setOf("BIKE", "WALK")
+        const val LONGEST_TAXI = 7200
+
+        /** By car and then on foot, where no cars may go. */
+        const val CAR = "CAR_DROPOFF"
+        const val USUAL_DRIVE = 1800 // in seconds
+        const val SHORTEST_DRIVE = 600
+        const val LONGEST_DRIVE = 3600
+        const val LONGEST_WALK_KM = 1.5
+        val TO_TAXI: Duration = Duration.ofMinutes(5)
+        const val TO_FERRY = 20 // in minutes, as is the next one
+        const val LONG_FERRY = 30
+        val ON_ROADS = setOf("BIKE", "CAR", "WALK")
 
         /** A train that leaves and arrives within this time of an expected one takes its place. */
         val STILL_THE_SAME: Duration = Duration.ofHours(1)
@@ -370,6 +522,7 @@ class Transitous(
         val DEPARTURES = listOf(6, 12)
         val ARRIVALS = listOf(14, 20)
         const val KM_PER_HOUR = 140.0 // as the crow flies, for the fastest trains
+        const val LOCAL_KM_PER_HOUR = 90.0 // with a bus or a slow train for the last part
         const val SLOW_KM_PER_HOUR = 45.0
         const val SLEEPER_KM = 1000.0
         const val SLEEPER_LIMIT = 16 * 60
