@@ -94,7 +94,7 @@ fun ResultsScreen(model: LayoverViewModel, search: Search, period: Period?, titl
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(if (search.step == Step.TRAINS) "This can take up to two minutes" else "A new search takes 10 to 30 seconds", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (search.step == Step.TRAINS) "This can take a few minutes" else "A new search takes 10 to 30 seconds", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             is Search.Failed -> Middle(insets) {
                 Text("The search didn't work", style = MaterialTheme.typography.titleLarge)
