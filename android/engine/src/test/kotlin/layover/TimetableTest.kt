@@ -25,6 +25,12 @@ class TimetableTest {
     }
 
     @Test
+    fun `the day before a holiday stands for it`() {
+        val days = listOf("2027-01-05", "2027-01-06", "2027-12-08", "2027-12-26", "2030-01-01")
+        assertEquals(listOf("2027-01-05", "2027-01-05", "2027-12-07", "2027-12-24", "2029-12-31"), days.map { LocalDate.parse(it).orBeforeHoliday().toString() })
+    }
+
+    @Test
     fun `nothing tells how trains run after the timetable changes in December`() {
         assertEquals("2027-03-20", like("2027-12-11", last = "2027-03-20"))
         assertEquals(null, like("2027-12-12", last = "2027-03-20"))

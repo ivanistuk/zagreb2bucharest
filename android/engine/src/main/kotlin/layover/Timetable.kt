@@ -30,6 +30,11 @@ private val LocalDate.isHoliday: Boolean
 
 private val HOLIDAYS = setOf(Month.JANUARY to 1, Month.MAY to 1, Month.DECEMBER to 25, Month.DECEMBER to 26)
 
+/** This day, or if fewer trains may run because it's a holiday somewhere, the last one before it that isn't. */
+internal fun LocalDate.orBeforeHoliday(): LocalDate = generateSequence(this) { it.minusDays(1) }.first { !it.isHoliday && (it.month to it.dayOfMonth) !in HOLIDAYS_OF_SOME }
+
+private val HOLIDAYS_OF_SOME = setOf(Month.JANUARY to 6, Month.AUGUST to 15, Month.NOVEMBER to 1, Month.DECEMBER to 8)
+
 /** Easter Sunday, by the method of Meeus, Jones and Butcher. */
 internal fun easter(year: Int): LocalDate {
     val a = year % 19

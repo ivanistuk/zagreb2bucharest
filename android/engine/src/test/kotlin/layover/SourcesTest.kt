@@ -752,10 +752,13 @@ class TransitousTest {
     }
 
     /** What leaves a station on each day, by the vehicles that were asked for. */
-    private fun departures(count: (LocalDate, String) -> Int): (HttpUrl) -> String = { url ->
+    private fun departures(count: (LocalDate, String) -> Int) = companies { day, modes -> mapOf("Renfe" to count(day, modes)) }
+
+    /** The same for several companies. */
+    private fun companies(count: (LocalDate, String) -> Map<String, Int>): (HttpUrl) -> String = { url ->
         check(url.encodedPath.endsWith("/stoptimes")) { url }
         val day = Instant.parse(url.queryParameter("time")!!).atZone(ZoneId.of("Europe/Madrid")).toLocalDate()
-        """{"stopTimes":[${List(count(day, url.queryParameter("mode")!!)) { "{}" }.joinToString(",")}]}"""
+        """{"stopTimes":[${count(day, url.queryParameter("mode")!!).flatMap { (name, trains) -> List(trains) { """{"agencyName":"$name"}""" } }.joinToString(",")}]}"""
     }
 
     @Test
@@ -766,7 +769,6 @@ class TransitousTest {
             asked.clear()
             return transitous(answer = departures(count)).lastDay(city, last)
         }
-        // Another company goes on.
         val renfe = LocalDate.of(2027, 1, 26)
         assertEquals(renfe, end { day, _ -> if (day <= renfe) 60 else 12 })
         assertTrue(asked.size <= 15)
@@ -781,6 +783,26 @@ class TransitousTest {
         // To a small place, it's buses that count.
         assertEquals(renfe, end(smallPlace("Ronda", "ES", 36.74, -5.17)) { day, modes -> if ("BUS" in modes && day <= renfe) 4 else 0 })
         assertEquals("36.74,-5.17", asked.last().queryParameter("center"))
+    }
+
+    @Test
+    fun `a city's trains end with its biggest company's`() = runBlocking {
+        val last = LocalDate.of(2027, 3, 20)
+        val renfe = LocalDate.of(2027, 1, 26)
+        suspend fun end(today: LocalDate = LocalDate.of(2027, 1, 1), count: (LocalDate) -> Map<String, Int>): LocalDate {
+            asked.clear()
+            return transitous(today, answer = companies { day, _ -> count(day) }).lastDay(City("mad", "Madrid", "ES", 40.41, -3.69), last)
+        }
+        // As at Madrid's Atocha station, where the others run more trains by then.
+        assertEquals(renfe, end { day -> if (day <= renfe) mapOf("Renfe" to 88, "iryo" to 18, "Ouigo" to 10) else mapOf("iryo" to 33, "Ouigo" to 11) })
+        // They leave from several stations.
+        assertEquals(setOf("40.41,-3.69 5000"), asked.filter { it.encodedPath.endsWith("/stoptimes") }.map { "${it.queryParameter("center")} ${it.queryParameter("radius")}" }.toSet())
+        // The 6th of January is a holiday, so the day before says more.
+        assertTrue(asked.mapNotNull { it.queryParameter("time") }.let { times -> times.any { it.startsWith("2027-01-05") } && times.none { it.startsWith("2027-01-06") } })
+        // It's not the end if a small company stops, all run a bit less or one gets another name.
+        assertEquals(last, end { day -> if (day <= renfe) mapOf("ÖBB" to 80, "Westbahn" to 30) else mapOf("ÖBB" to 80) })
+        assertEquals(last, end { day -> if (day <= renfe) mapOf("ÖBB" to 80, "Westbahn" to 30) else mapOf("ÖBB" to 35, "Westbahn" to 12) })
+        assertEquals(last, end { day -> if (day <= renfe) mapOf("HŽ Putnicki" to 19, "ÖBB" to 2) else mapOf("HŽ Putnički" to 18, "ÖBB" to 2) })
     }
 
     private fun place(name: String, kind: String, country: String, lat: Double, lon: Double, region: String = "") =

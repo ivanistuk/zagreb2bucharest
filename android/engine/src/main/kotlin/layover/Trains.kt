@@ -143,21 +143,35 @@ class Transitous(
         }
     }
 
-    /** Counts what leaves on a Wednesday soon and on the last one. Where another company goes on, as in Spain, there are still a few. */
+    /**
+     * Counts each company's trains on a Wednesday soon and on the last one. In Spain, Renfe's timetable ends weeks before those of its two
+     * smaller rivals, so a count of all trains together would say less.
+     */
     override suspend fun lastDay(city: City, last: LocalDate): LocalDate {
         var full = today().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
         var empty = last.with(TemporalAdjusters.previousOrSame(DayOfWeek.WEDNESDAY))
         if (empty <= full) return last
+        val fast = LONG_DISTANCE.joinToString(",")
         val here = station(city)
-        suspend fun count(day: LocalDate, modes: String) = ask("v6/stoptimes", mapOf(
-            "center" to "${here.lat},${here.lon}", "radius" to if (city.isSmall) "1000" else "600", "mode" to modes, "direction" to "LATER", "n" to "1",
-            "time" to day.atTime(5, 0).atZone(city.zone).toInstant().toString(), "window" to "${Duration.ofHours(16).seconds}"), 1) { it.jsonObject.list("stopTimes").size }
+        suspend fun trains(day: LocalDate, modes: String): Map<String, Int> {
+            // Companies may leave from different stations, or only name the middle of the city, as one does in Madrid.
+            val (spot, radius) = if (modes == fast) Point(city.lat, city.lon) to (STATION_KM * 1000).toInt() else here to if (city.isSmall) 1000 else 600
+            return ask("v6/stoptimes", mapOf(
+                "center" to "${spot.lat},${spot.lon}", "radius" to "$radius", "mode" to modes, "direction" to "LATER", "n" to "1",
+                "time" to day.orBeforeHoliday().atTime(5, 0).atZone(city.zone).toInstant().toString(), "window" to "${Duration.ofHours(16).seconds}"), 1) { answer ->
+                answer.jsonObject.list("stopTimes").groupingBy { it.jsonObject.textOrNull("agencyName").orEmpty() }.eachCount()
+            }
+        }
 
         // Around a big station, the timetables of its suburban trains are often shorter. They don't say much about the others.
-        val fast = LONG_DISTANCE.joinToString(",")
-        val modes = if (city.isSmall) LOCAL else if (count(full, fast) >= ENOUGH) fast else "$fast,REGIONAL_RAIL"
-        val usual = count(full, modes).takeIf { it > 0 } ?: return last
-        suspend fun runs(day: LocalDate) = count(day, modes) * FEW >= usual
+        val modes = if (city.isSmall) LOCAL else if (trains(full, fast).values.sum() >= ENOUGH) fast else "$fast,REGIONAL_RAIL"
+        val usual = trains(full, modes).ifEmpty { return last }
+        suspend fun runs(day: LocalDate): Boolean {
+            val now = trains(day, modes)
+            val gone = usual.filter { (company, count) -> (now[company] ?: 0) * FEW < count }.values.sum()
+            val renamed = now.filterKeys { it !in usual }.values.sum() // one company can have two names
+            return (gone - renamed) * 2 < usual.values.sum()
+        }
         if (runs(empty)) return last
         while (ChronoUnit.WEEKS.between(full, empty) > 1) {
             val middle = full.plusWeeks(ChronoUnit.WEEKS.between(full, empty) / 2)
@@ -486,7 +500,7 @@ class Transitous(
         const val ISLAND_KM = 15.0
         const val REGION_LEVEL = 4.0
 
-        /** A timetable has ended when there's less than a third of what usually leaves. */
+        /** A company's timetable has ended when there's less than a third of its usual trains. A city's has when that's so for half of them. */
         const val FEW = 3
         const val ENOUGH = 10
 
